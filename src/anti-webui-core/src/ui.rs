@@ -2408,6 +2408,7 @@ impl Document {
     fn set_active(&mut self, chain: Vec<NodeId>) -> ActiveChanges {
         let old = std::mem::replace(&mut self.state.active, chain);
         let new = self.state.active.clone();
+        let mut told = std::mem::take(&mut self.state.told_active);
         let mut listeners = Vec::new();
         let changes = old
             .iter()
@@ -2419,13 +2420,25 @@ impl Document {
                 continue;
             };
             let has_style = n.style.depends_on_active();
-            if let Some(f) = n.listeners.active.clone().filter(|_| !n.is_disabled()) {
+            // What is disabled is told of no press, but a press it was told of ends for it, also
+            // when its click disabled it: it would look pressed from then on otherwise.
+            let tells = if active {
+                !n.is_disabled()
+            } else {
+                told.contains(&id)
+            };
+            if let Some(f) = n.listeners.active.clone().filter(|_| tells) {
                 listeners.push((f, active));
+                if active {
+                    told.push(id);
+                }
             }
             if has_style {
                 self.mark_style_of(id);
             }
         }
+        told.retain(|id| new.contains(id));
+        self.state.told_active = told;
         listeners
     }
 

@@ -272,6 +272,27 @@ fn pressing_a_checked_toggle_button_takes_the_shape_of_a_press() {
 }
 
 #[test]
+fn a_toggle_button_that_its_press_disables_does_not_stay_pressed() {
+    // A choice that waits for its work, like MinkaSyu's install reason: the press disables it,
+    // and it is checked once the work is done.
+    let checked = signal(false);
+    let busy = signal(false);
+    let mut ui = start_ui(move || {
+        div().flex().child(styled_toggle_button(
+            "Toggle",
+            Binding::new(move || checked.get(), move |_| busy.set(true)),
+            ButtonStyle::filled().disabled_when(move || busy.get()),
+        ))
+    });
+    click(&mut ui, 30.0, 20.0);
+    assert!(busy.get_untracked());
+    assert_eq!(the_box(&settle(&mut ui)).radii[0], 20.0, "at rest while disabled");
+    busy.set(false);
+    checked.set(true);
+    assert_eq!(the_box(&settle(&mut ui)).radii[0], 12.0, "in the checked shape");
+}
+
+#[test]
 fn square_goes_the_other_way() {
     let mut ui = start_ui(|| {
         div().flex().child(styled_toggle_button(

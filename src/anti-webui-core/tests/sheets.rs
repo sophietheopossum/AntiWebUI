@@ -241,6 +241,28 @@ fn something_that_gets_disabled_loses_the_focus() {
 }
 
 #[test]
+fn what_its_click_disables_is_told_that_the_press_ended() {
+    let off = signal(false);
+    let log = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = log.clone();
+    let mut ui = start(move || {
+        div().child(
+            a_box()
+                .on_active(move |on| seen.borrow_mut().push(on))
+                .on_click(move |_| off.set(true))
+                .disabled(move || off.get()),
+        )
+    });
+    press(&mut ui, 10.0, 10.0, true);
+    press(&mut ui, 10.0, 10.0, false);
+    assert_eq!(*log.borrow(), [true, false]);
+    // Pressed while disabled, it hears nothing: no end of a press that never began.
+    press(&mut ui, 10.0, 10.0, true);
+    press(&mut ui, 10.0, 10.0, false);
+    assert_eq!(*log.borrow(), [true, false]);
+}
+
+#[test]
 fn an_accent_goes_down_the_tree() {
     let accent = rgb(0xe8590c);
     let marks = Rc::new(Sheet::new(|s| s.bg(SHEET)).accent_background());

@@ -678,7 +678,8 @@ macro_rules! element_methods {
         }
 
         /// Told when the node (or a descendant) starts and stops being pressed, also when the
-        /// pointer is released somewhere else.
+        /// pointer is released somewhere else. A press that began while it was enabled ends for it
+        /// even if it is disabled by then; one that begins while it is disabled is not told.
         pub fn on_active(mut self, f: impl Fn(bool) + 'static) -> Self {
             self.cfg.listeners.active = also_bool(self.cfg.listeners.active.take(), f);
             self

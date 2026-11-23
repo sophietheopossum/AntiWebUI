@@ -547,6 +547,9 @@ pub struct WindowState {
     pub hovered_span: Option<(NodeId, usize)>,
     /// The pressed node and its ancestors while the primary button is down.
     pub active: Vec<NodeId>,
+    /// Those of `active` whose `on_active` was told that the press began: they are told that it
+    /// ended even if they have been disabled since.
+    pub told_active: Vec<NodeId>,
     pub focused: Option<NodeId>,
     /// The focus should be shown: it came from the keyboard.
     pub focus_visible: bool,
