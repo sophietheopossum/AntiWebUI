@@ -335,6 +335,7 @@ pub fn time_picker(
                 outline: 0.0,
                 disabled: None,
                 checked: None,
+                keeps_checked_fill: false,
             })
             .w(96.0)
             .h(80.0)
@@ -379,6 +380,7 @@ pub fn time_picker(
                     outline: 0.0,
                     disabled: None,
                     checked: Some(on),
+                    keeps_checked_fill: false,
                 })
                 .w(52.0)
                 .flex_grow(1.0)

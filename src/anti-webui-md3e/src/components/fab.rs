@@ -119,6 +119,7 @@ fn fab_surface(style: &FabStyle, radius: f32) -> Div {
         outline: 0.0,
         disabled: None,
         checked: None,
+        keeps_checked_fill: false,
     })
 }
 

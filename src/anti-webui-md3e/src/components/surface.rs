@@ -68,6 +68,14 @@ pub(super) fn check_shader() -> Result<(), String> {
 const HOVER: f32 = 0.08;
 const FOCUS: f32 = 0.10;
 const PRESS: f32 = 0.10;
+/// How much `on_surface` fills a disabled button that has a background.
+const DISABLED_FILL: f32 = 0.1;
+/// The same for a disabled toggle button that is checked. This goes beyond Material on purpose, at
+/// Sophie's request: Material gives it the fill of an unchecked one, so a disabled group of
+/// buttons no longer shows which of them is on. It stays grey, so that it doesn't pass for an
+/// enabled button, as a faint checked color would: `secondary` at a low alpha comes close to
+/// `secondary_container`, and a pale checked color would all but vanish.
+const DISABLED_CHECKED_FILL: f32 = 0.24;
 const FADE_IN: Duration = Duration::from_millis(75);
 const GROW: Duration = Duration::from_millis(225);
 const FADE_OUT: Duration = Duration::from_millis(150);
@@ -447,6 +455,9 @@ pub(super) struct Surface {
     pub outline: f32,
     pub disabled: Option<When>,
     pub checked: Option<When>,
+    /// Whether it shows that it is checked while disabled, by a stronger fill: toggle buttons do.
+    /// See `DISABLED_CHECKED_FILL`.
+    pub keeps_checked_fill: bool,
 }
 
 /// The box of a button, for the caller to size and fill.
@@ -463,6 +474,7 @@ pub(super) fn surface(surface: Surface) -> Div {
         outline,
         disabled,
         checked,
+        keeps_checked_fill,
     } = surface;
     let is_disabled = when(disabled);
     let is_checked = when(checked);
@@ -537,7 +549,8 @@ pub(super) fn surface(surface: Surface) -> Div {
         .access(|a| a.role(Role::Button))
         .dyn_style(move |s| {
             let c = color_scheme();
-            let (background, content, border) = colors(&c, looks_checked());
+            let on = looks_checked();
+            let (background, content, border) = colors(&c, on);
             let off = looks();
             let [top_left, top_right, bottom_right, bottom_left] = corners.map(|r| r.get());
             let mut s = s.shadows(elevation_shadows(level.get()));
@@ -551,8 +564,10 @@ pub(super) fn surface(surface: Surface) -> Div {
                     .cursor(CursorIcon::Default);
                 if background.is_transparent() {
                     s
+                } else if keeps_checked_fill && on {
+                    s.bg(c.on_surface.with_alpha(DISABLED_CHECKED_FILL))
                 } else {
-                    s.bg(c.on_surface.with_alpha(0.1))
+                    s.bg(c.on_surface.with_alpha(DISABLED_FILL))
                 }
             } else {
                 s.bg(background).text_color(content)

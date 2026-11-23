@@ -168,6 +168,15 @@ fn main() {
                     move |i| tab.get() == i,
                     move |i| tab.set(i),
                 ))
+                .child(heading(
+                    "The same, disabled: the one that is on keeps a faint fill.",
+                ))
+                .child(connected_button_group(
+                    ["Day", "Week", "Month", "Year"],
+                    ButtonStyle::filled().disabled_when(|| true),
+                    move |i| tab.get() == i,
+                    move |i| tab.set(i),
+                ))
         })
         .unwrap();
 }

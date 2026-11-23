@@ -85,6 +85,7 @@ pub fn styled_clickable_card(kind: CardKind, disabled: Option<When>) -> Div {
         outline: if kind == CardKind::Outlined { 1.0 } else { 0.0 },
         disabled,
         checked: None,
+        keeps_checked_fill: false,
     })
     .flex_col()
     .items_stretch()

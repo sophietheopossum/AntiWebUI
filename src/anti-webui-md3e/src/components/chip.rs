@@ -209,6 +209,7 @@ fn build(kind: Kind, label: impl IntoTextSource, style: ChipStyle, selected: Opt
         outline: if elevated { 0.0 } else { 1.0 },
         disabled,
         checked: selected.clone(),
+        keeps_checked_fill: false,
     })
     .h(HEIGHT);
 

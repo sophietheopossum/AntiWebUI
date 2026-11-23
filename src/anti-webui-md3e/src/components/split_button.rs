@@ -161,6 +161,7 @@ pub fn split_button(
         outline,
         disabled: disabled.clone(),
         checked: None,
+        keeps_checked_fill: false,
     })
     .h(m.height)
     .pl(m.leading.0)
@@ -180,6 +181,7 @@ pub fn split_button(
         outline,
         disabled,
         checked: Some(open),
+        keeps_checked_fill: false,
     })
     .h(m.height)
     .px(m.trailing)

@@ -112,7 +112,8 @@ impl IconButtonStyle {
         self
     }
 
-    /// Doesn't react and looks that way while `f` returns true.
+    /// Doesn't react and looks that way while `f` returns true. A toggle that is checked keeps a
+    /// faint fill meanwhile, unlike Material's, so that it still shows it is on.
     pub fn disabled_when(mut self, f: impl Fn() -> bool + 'static) -> Self {
         self.disabled = Some(Rc::new(f));
         self
@@ -217,6 +218,7 @@ fn build(
         },
         disabled,
         checked: checked.clone(),
+        keeps_checked_fill: toggles,
     })
     .h(metrics.height)
     .px(padding)

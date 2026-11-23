@@ -572,6 +572,63 @@ fn what_is_disabled_has_the_colors_of_the_tokens() {
 }
 
 #[test]
+fn a_disabled_toggle_that_is_checked_keeps_a_faint_fill() {
+    let c = ColorScheme::light();
+    let fill = |alpha: f32| c.on_surface.with_alpha(alpha).snapped();
+    let button = |style: fn() -> ButtonStyle, checked: bool| {
+        on_thread(move || {
+            let mut ui = start_ui(move || {
+                div().flex().child(styled_toggle_button(
+                    "Toggle",
+                    signal(checked),
+                    style().disabled_when(|| true),
+                ))
+            });
+            the_box(&settle(&mut ui)).background
+        })
+    };
+    for style in [
+        ButtonStyle::filled,
+        ButtonStyle::tonal,
+        ButtonStyle::elevated,
+        ButtonStyle::outlined,
+        ButtonStyle::text,
+    ] {
+        assert_eq!(button(style, true), fill(0.24));
+    }
+    // Unchecked, they look like any disabled button.
+    for style in [
+        ButtonStyle::filled,
+        ButtonStyle::tonal,
+        ButtonStyle::elevated,
+    ] {
+        assert_eq!(button(style, false), fill(0.1));
+    }
+    let icon = |style: fn() -> IconButtonStyle, checked: bool| {
+        on_thread(move || {
+            let mut ui = start_ui(move || {
+                div().flex().child(icon_toggle_button(
+                    icons::ADD,
+                    signal(checked),
+                    style().disabled_when(|| true),
+                ))
+            });
+            boxes(&settle(&mut ui)).first().map(|q| q.background)
+        })
+    };
+    for style in [
+        IconButtonStyle::filled,
+        IconButtonStyle::tonal,
+        IconButtonStyle::outlined,
+    ] {
+        assert_eq!(icon(style, true), Some(fill(0.24)));
+    }
+    assert_eq!(icon(IconButtonStyle::filled, false), Some(fill(0.1)));
+    // A checked standard one has no background to keep.
+    assert_eq!(icon(IconButtonStyle::standard, true), None);
+}
+
+#[test]
 fn a_disabled_icon_button_does_not_react() {
     let clicks = Rc::new(Cell::new(0));
     let counted = clicks.clone();

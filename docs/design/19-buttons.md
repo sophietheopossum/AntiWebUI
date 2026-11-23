@@ -77,6 +77,7 @@ text は Compose にないので、ここで決めた。
 - 形の変化は速い移動のばね（800、0.6）で、少し弾む。普通のボタンと違うのは Compose と同じ。
 - 色は瞬時に切り替わる（Compose と同じ）。
 - 付いているアイコンは、選択すると `FILL` が 1 になる（200 ms）。Compose は呼び出し側に任せているが、ここでは軸で動かせるので部品がやる。
+- 無効の間、背景のあるものは選択されていると onSurface 24%、いないと普通のボタンと同じ 10%。M3 はどちらも同じにするのでどれが選ばれているか分からなくなる。あえて外した（Sophie の要望）。灰色のままなので有効には見えない。
 
 ## アイコンボタン
 
@@ -95,7 +96,7 @@ text は Compose にないので、ここで決めた。
 | tonal | secondaryContainer / onSecondaryContainer | 同じ | secondary / onSecondary |
 | outlined | なし / onSurfaceVariant + 枠線 | 同じ | inverseSurface / inverseOnSurface |
 
-- 無効の内容は onSurface 38%、背景があれば onSurface 10%。
+- 無効の内容は onSurface 38%、背景があれば onSurface 10%（選択されたトグルはボタンと同じく 24%）。
 - 丸の半径は、幅と高さの短いほうの半分。
 - トグルの形の変化は標準の効果（1600、1.0）で弾まない。Compose のコメントのとおり意図的なもの。
 
