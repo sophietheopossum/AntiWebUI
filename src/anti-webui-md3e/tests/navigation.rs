@@ -379,6 +379,7 @@ fn a_floating_toolbar_closes_to_nothing_and_opens_to_what_it_holds() {
         .expect("the toolbar");
     // 8 on each side and 4 between.
     assert_eq!((pill.rect.width, pill.rect.height), (40 * 2 + 4 + 16, 64));
+    assert_eq!(pill.radii, [32.0; 4]);
     open.set(false);
     let scene = settle(&mut ui);
     assert!(
@@ -387,6 +388,26 @@ fn a_floating_toolbar_closes_to_nothing_and_opens_to_what_it_holds() {
             .all(|q| q.rect.width == 0)
     );
     assert_at_rest(&mut ui);
+}
+
+/// Compact buttons are 28 high: the pill fits them, 44 high with 6 inside, and as round. Each
+/// test runs on a thread of its own, and the density belongs to the thread.
+#[test]
+fn a_compact_floating_toolbar_is_thinner() {
+    anti_webui_md3e::set_density(anti_webui_md3e::Density::Compact);
+    let mut ui = start_ui(move || {
+        div().flex().child(floating_toolbar(
+            vec![div().w(28.0).h(28.0), div().w(28.0).h(28.0)],
+            ToolbarStyle::new(),
+        ))
+    });
+    let scene = settle(&mut ui);
+    let pill = colored(&scene, C.surface_container)
+        .pop()
+        .expect("the toolbar");
+    // 6 on each side and 4 between.
+    assert_eq!((pill.rect.width, pill.rect.height), (28 * 2 + 4 + 12, 44));
+    assert_eq!(pill.radii, [22.0; 4]);
 }
 
 #[test]

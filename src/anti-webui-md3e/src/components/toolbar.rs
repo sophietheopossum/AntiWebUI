@@ -11,7 +11,19 @@ use std::rc::Rc;
 
 const THICK: f32 = 64.0;
 const PADDING: f32 = 8.0;
+/// Under [`Density::Compact`](crate::Density::Compact): a pill that fits the compact buttons.
+const COMPACT_THICK: f32 = 44.0;
+const COMPACT_PADDING: f32 = 6.0;
 const FAB_GAP: f32 = 8.0;
+
+/// How thick the pill is, and how far in what it holds starts, in the density it is built in.
+fn thickness() -> (f32, f32) {
+    if crate::density::compact() {
+        (COMPACT_THICK, COMPACT_PADDING)
+    } else {
+        (THICK, PADDING)
+    }
+}
 
 /// How a floating toolbar looks.
 #[derive(Clone, Default)]
@@ -56,13 +68,14 @@ fn colors(vibrant: bool) -> (Color, Color) {
 
 /// A pill with what it holds, whose length follows `e` from 0 to all of it.
 fn pill(items: Vec<Div>, vibrant: bool, vertical: bool, e: Animated<f32>, level: f32) -> Div {
+    let (thick, padding) = thickness();
     let natural = signal(0.0f32);
     let inner = div()
         .flex()
         .flex_none()
         .items_center()
         .gap(4.0)
-        .p(PADDING)
+        .p(padding)
         .on_resized(move |w, h| natural.set(if vertical { h } else { w }))
         .children(items);
     let inner = if vertical {
@@ -76,7 +89,7 @@ fn pill(items: Vec<Div>, vibrant: bool, vertical: bool, e: Animated<f32>, level:
         .items_center()
         .justify_end()
         .overflow_hidden()
-        .rounded(THICK / 2.0)
+        .rounded(thick / 2.0)
         .dyn_style(move |s| {
             let (background, content) = colors(vibrant);
             let length = natural.get() * e.get().max(0.0);
@@ -85,9 +98,9 @@ fn pill(items: Vec<Div>, vibrant: bool, vertical: bool, e: Animated<f32>, level:
                 .text_color(content)
                 .shadows(elevation_shadows(level * e.get().clamp(0.0, 1.0)));
             let s = if vertical {
-                s.flex_col().w(THICK).h(length)
+                s.flex_col().w(thick).h(length)
             } else {
-                s.flex_row().h(THICK).w(length)
+                s.flex_row().h(thick).w(length)
             };
             // Until it knows how long it is, it takes what it needs.
             if natural.get() <= 0.0 {
