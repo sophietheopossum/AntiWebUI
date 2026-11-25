@@ -3,7 +3,7 @@
 //! paired with its ext one, which is what `ext_image_copy_capture` takes.
 
 use crate::ServiceError;
-use crate::conn::{State as Conn, link};
+use crate::conn::{Answer, State as Conn, link};
 use anti_webui_core::shared::{SharedSignal, shared_signal};
 use anti_webui_core::task::Task;
 use std::sync::{Arc, OnceLock};
@@ -147,7 +147,18 @@ impl Toplevels {
     pub fn active(&self) -> Option<Toplevel> {
         self.all().into_iter().find(|t| t.activated)
     }
+
+    /// Whether every window there was when the list was first asked for has been told of. That
+    /// first ask waits half a second for it at most, so with a slow compositor [`Toplevels::all`]
+    /// can be empty or short until this is true: a program that reads the list once, and must not
+    /// miss a window, waits for it.
+    pub fn complete(&self) -> bool {
+        self.0.is_some() && FIRST.get().is_some_and(Answer::came)
+    }
 }
+
+/// The compositor's answer to the sync after the list was first bound.
+static FIRST: OnceLock<Answer> = OnceLock::new();
 
 #[derive(Debug)]
 pub(crate) struct Shared {
@@ -179,7 +190,7 @@ fn shared() -> Option<&'static Shared> {
                         control: false,
                     }),
                 );
-                link.sync();
+                let _ = FIRST.set(link.sync());
                 return Some(wlr);
             }
             let ext = Arc::new(Shared {
@@ -187,7 +198,7 @@ fn shared() -> Option<&'static Shared> {
                 control: false,
             });
             link.bind::<ext_list::ExtForeignToplevelListV1, _>(1, ext.clone())?;
-            link.sync();
+            let _ = FIRST.set(link.sync());
             Some(ext)
         })
         .as_deref()

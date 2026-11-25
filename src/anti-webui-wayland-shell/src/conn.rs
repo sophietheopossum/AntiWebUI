@@ -53,18 +53,32 @@ impl Link {
     }
 
     /// Waits until the compositor has answered everything asked so far, a short while at most:
-    /// what a global tells when bound is there to read after this.
-    pub fn sync(&self) {
+    /// what a global tells when bound is there to read after this. A slow compositor answers after
+    /// the wait, and what comes back says when it has.
+    pub fn sync(&self) -> Answer {
         let done: Synced = Arc::default();
         self.conn.display().sync(&self.qh, done.clone());
         self.flush();
-        let (lock, cvar) = &*done;
-        let guard = lock.lock().expect("no panics in here");
-        let _ = cvar.wait_timeout_while(guard, Duration::from_millis(500), |done| !*done);
+        {
+            let (lock, cvar) = &*done;
+            let guard = lock.lock().expect("no panics in here");
+            let _ = cvar.wait_timeout_while(guard, Duration::from_millis(500), |done| !*done);
+        }
+        Answer(done)
     }
 }
 
 type Synced = Arc<(Mutex<bool>, Condvar)>;
+
+/// Whether the compositor has answered a [`Link::sync`], then or since.
+#[derive(Clone, Debug)]
+pub(crate) struct Answer(Synced);
+
+impl Answer {
+    pub(crate) fn came(&self) -> bool {
+        *self.0.0.lock().expect("no panics in here")
+    }
+}
 
 static SHARED: OnceLock<Shared> = OnceLock::new();
 
