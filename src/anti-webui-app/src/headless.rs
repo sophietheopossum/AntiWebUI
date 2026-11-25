@@ -55,18 +55,35 @@ pub fn render_driven_rgba<V: IntoView>(
     Ok(gpu.render_to_rgba(&mut renderer, &scene))
 }
 
-/// Writes RGBA8 pixels as a PNG file.
+/// Makes RGBA8 pixels, row by row with straight alpha, into the bytes of a PNG file. What comes back
+/// is the whole file: every error is returned, the one writing its end too.
+pub fn encode_png(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(rgba)?;
+    // A writer that is dropped instead writes the end of the file then, and loses what went wrong.
+    writer.finish()?;
+    Ok(bytes)
+}
+
+/// Writes RGBA8 pixels as a PNG file. An error writing any of it is returned, a full disk's too.
+/// The file is written in place and not synced: a program that must never leave half a file under
+/// the name writes [`encode_png`]'s bytes to another name, syncs them and renames that.
 pub fn write_png(
     path: impl AsRef<Path>,
     width: u32,
     height: u32,
     rgba: &[u8],
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let file = std::fs::File::create(path)?;
-    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    encoder.write_header()?.write_image_data(rgba)?;
+    let bytes = encode_png(width, height, rgba)?;
+    std::fs::write(path, bytes)?;
     Ok(())
 }
 
@@ -80,4 +97,48 @@ pub fn render_png<V: IntoView>(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let pixels = render_rgba(width, height, scale, view)?;
     write_png(path, width, height, &pixels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The last chunk of every PNG file: IEND, with no data and its CRC.
+    const IEND: [u8; 12] = [0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82];
+
+    fn pixels(width: u32, height: u32) -> Vec<u8> {
+        (0..width * height * 4)
+            .map(|i| (i * 37 % 256) as u8)
+            .collect()
+    }
+
+    #[test]
+    fn an_encoded_png_is_whole_and_holds_the_pixels() {
+        let rgba = pixels(5, 3);
+        let bytes = encode_png(5, 3, &rgba).unwrap();
+        assert!(bytes.ends_with(&IEND));
+        let mut reader = png::Decoder::new(std::io::Cursor::new(&bytes))
+            .read_info()
+            .unwrap();
+        let mut out = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut out).unwrap();
+        assert_eq!((info.width, info.height), (5, 3));
+        assert_eq!(info.color_type, png::ColorType::Rgba);
+        assert_eq!(&out[..info.buffer_size()], &rgba[..]);
+    }
+
+    #[test]
+    fn pixels_that_are_too_few_are_an_error() {
+        assert!(encode_png(2, 2, &[0; 15]).is_err());
+    }
+
+    /// Every write to /dev/full fails as on a full disk. The file used to be finished when its
+    /// writer was dropped, which threw that error away and said it was written.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_disk_is_an_error() {
+        let err = write_png("/dev/full", 4, 4, &pixels(4, 4)).unwrap_err();
+        let io = err.downcast_ref::<std::io::Error>().expect("an io::Error");
+        assert_eq!(io.kind(), std::io::ErrorKind::StorageFull);
+    }
 }
