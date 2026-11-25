@@ -216,7 +216,7 @@ done.complete(value);
 | （常に） | `workspaces()` | `ext_workspace_v1`、または下の IPC | 汎用ワークスペース |
 | （常に） | `toplevels()` | `wlr_foreign_toplevel_management` v3、または `ext_foreign_toplevel_list` | ウィンドウ一覧、アクティブ化、閉じる、最小化 |
 | （常に） | `idle(timeout)` | `ext_idle_notifier_v1` | 操作のない時間の検知 |
-| （常に） | `clipboard()` | `wlr_data_control`（`ext_data_control` はあとで） | クリップボードの監視と履歴、書き込み |
+| （常に） | `clipboard()`、`clipboard_writer()` | `wlr_data_control`（`ext_data_control` はあとで） | クリップボードの監視と履歴、書き込み（`clipboard_writer` は書き込みだけ） |
 | （常に） | `capture` / `thumbnail` | `ext_image_copy_capture_v1`、`hyprland_toplevel_export_v1` | ウィンドウやディスプレイのサムネイル |
 | `hyprland` | `hyprland::*` | `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock`、`.socket2.sock` | コマンドの送信、問い合わせ、イベント |
 | `niri` | `niri::*` | `$NIRI_SOCKET`（JSON） | アクション、問い合わせ、イベントの流れ |
@@ -330,6 +330,9 @@ away.is_idle()                                // 読むと追跡される
 let cb = clipboard();
 cb.text(); cb.primary(); cb.history();        // 読むと追跡される
 cb.set_text("…"); cb.clear_history(); cb.set_history_limit(100);
+
+let w = clipboard_writer();                   // 置くだけで、何も読まない
+w.set_text("…"); w.set_data("image/png", png);
 ```
 
 - **アイドル：** `get_idle_notification` を使うので、動画の再生中のように画面を消さないよう頼んでいるアプリがあれば、アイドルにならない。
@@ -337,7 +340,9 @@ cb.set_text("…"); cb.clear_history(); cb.set_history_limit(100);
   - 中身は、選ばれるたびに別スレッドでパイプから読む。持ち主の書き込みが遅くても、接続のスレッドは止まらない。
   - 履歴は新しい順で、同じものは 1 つにまとめる。既定は 50 件。
   - パスワードマネージャーが `x-kde-passwordManagerHint` を付けたものは、履歴に残さない。
-  - `set_text` で置いたものは、このプロセスが終わると消える（Wayland のクリップボードの決まり）。
+  - `clipboard()` は作った時点から、ほかのプログラムがコピーしたもの（選んだだけの primary も）をすべて読む。置くだけのアプリ（スクリーンショットなど）は `clipboard_writer()` を使う。これは別の data control デバイスで、届いたオファーは読まずにすぐ破棄する。読むためのパイプもスレッドも作らず、bind しても待たない。
+  - `set_data` は型を 1 つだけ付けて置く（画像なら `image/png`）。渡すのはシェルの接続のスレッドなので、プロセスのウィンドウがすべて閉じたあとも、ほかのものが置かれるまで渡せる。
+  - `set_text` と `set_data` で置いたものは、このプロセスが終わると消える（Wayland のクリップボードの決まり）。
 - **最初の読み出し：** ワークスペース、ウィンドウ一覧、クリップボードは、最初に使ったときに bind する。そのあと `wl_display.sync` の答えを最大 500 ms 待つので、最初に読んだ時点で中身がそろっている。ただしクリップボードの中身だけは、パイプで後から届く。
 
 ### ウィンドウのサムネイル

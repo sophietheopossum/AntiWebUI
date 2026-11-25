@@ -135,6 +135,21 @@ delegate_noop!(State: ignore wayland_client::protocol::wl_shm::WlShm);
 delegate_noop!(State: wayland_client::protocol::wl_shm_pool::WlShmPool);
 delegate_noop!(State: ignore wayland_client::protocol::wl_buffer::WlBuffer);
 
+#[cfg(test)]
+impl State {
+    /// One with nothing in it, for tests to dispatch to.
+    pub(crate) fn empty() -> Self {
+        State {
+            xdg_manager: None,
+            outputs: Vec::new(),
+            published: shared_signal(Vec::new()),
+            workspaces: Default::default(),
+            toplevels: Default::default(),
+            clipboard: Default::default(),
+        }
+    }
+}
+
 impl State {
     /// The connector name of an output of this connection.
     pub(crate) fn output_name(&self, output: &wl_output::WlOutput) -> Option<String> {

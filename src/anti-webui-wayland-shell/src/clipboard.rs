@@ -1,5 +1,5 @@
 //! The clipboard of the whole desktop, whoever owns it, and what was on it before
-//! (`wlr_data_control`).
+//! (`wlr_data_control`); and a way to put things on it that reads nothing.
 
 use crate::conn::{State as Conn, link};
 use anti_webui_core::shared::{SharedSignal, shared_signal};
@@ -29,7 +29,6 @@ pub struct Clipboard(Option<&'static Link>);
 
 #[derive(Debug)]
 struct Link {
-    manager: manager::ZwlrDataControlManagerV1,
     device: device::ZwlrDataControlDeviceV1,
     shared: Arc<Shared>,
 }
@@ -60,6 +59,13 @@ impl Shared {
     }
 }
 
+static MANAGER: OnceLock<Option<manager::ZwlrDataControlManagerV1>> = OnceLock::new();
+
+/// The data control manager, bound the first time, for the watcher and the writer alike.
+fn manager() -> Option<&'static manager::ZwlrDataControlManagerV1> {
+    MANAGER.get_or_init(|| link()?.bind(2, ())).as_ref()
+}
+
 static LINK: OnceLock<Option<Link>> = OnceLock::new();
 
 /// The clipboard. It starts watching the first time.
@@ -68,20 +74,15 @@ pub fn clipboard() -> Clipboard {
         LINK.get_or_init(|| {
             let link = link()?;
             let seat = link.seat.as_ref()?;
-            let manager: manager::ZwlrDataControlManagerV1 = link.bind(2, ())?;
             let shared = Arc::new(Shared {
                 text: shared_signal(None),
                 primary: shared_signal(None),
                 history: shared_signal(Vec::new()),
                 limit: Mutex::new(50),
             });
-            let device = manager.get_data_device(seat, &link.qh, shared.clone());
+            let device = manager()?.get_data_device(seat, &link.qh, shared.clone());
             link.sync();
-            Some(Link {
-                manager,
-                device,
-                shared,
-            })
+            Some(Link { device, shared })
         })
         .as_ref(),
     )
@@ -126,18 +127,69 @@ impl Clipboard {
 
     /// Puts text on the clipboard, for every program.
     pub fn set_text(&self, text: impl Into<String>) {
-        let (Some(l), Some(conn)) = (self.0, link()) else {
-            return;
-        };
-        let s = l
-            .manager
-            .create_data_source(&conn.qh, Arc::new(text.into()));
-        for mime in TEXT {
-            s.offer(mime.to_owned());
+        if let Some(l) = self.0 {
+            put(&l.device, &TEXT, text.into().into_bytes());
         }
-        l.device.set_selection(Some(&s));
-        conn.flush();
     }
+}
+
+/// Puts things on the clipboard and reads nothing from it, not even what is on it: for a program
+/// that only copies, like a screenshot tool, which has no business seeing what else is copied.
+/// Cheap to copy, on any thread.
+#[derive(Clone, Copy, Debug)]
+pub struct ClipboardWriter(Option<&'static device::ZwlrDataControlDeviceV1>);
+
+static WRITER: OnceLock<Option<device::ZwlrDataControlDeviceV1>> = OnceLock::new();
+
+/// The clipboard, to write to only. Its device is made the first time, without waiting.
+pub fn clipboard_writer() -> ClipboardWriter {
+    ClipboardWriter(
+        WRITER
+            .get_or_init(|| {
+                let link = link()?;
+                let seat = link.seat.as_ref()?;
+                let device = manager()?.get_data_device(seat, &link.qh, WriteOnly);
+                link.flush();
+                Some(device)
+            })
+            .as_ref(),
+    )
+}
+
+impl ClipboardWriter {
+    pub fn available(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// Puts text on the clipboard, for every program.
+    pub fn set_text(&self, text: impl Into<String>) {
+        if let Some(device) = self.0 {
+            put(device, &TEXT, text.into().into_bytes());
+        }
+    }
+
+    /// Puts data of one type on the clipboard, for every program: a picture as `image/png`, say.
+    /// The shell's connection gives it to whoever asks, from its own thread, for as long as it is
+    /// what is on the clipboard: after the windows of the process have closed too, until it ends.
+    pub fn set_data(&self, mime: &str, data: impl Into<Vec<u8>>) {
+        if let Some(device) = self.0 {
+            put(device, &[mime], data.into());
+        }
+    }
+}
+
+/// Puts `data` on the clipboard through `device`, as each of `mimes`. Its source serves it until
+/// something else takes its place.
+fn put(device: &device::ZwlrDataControlDeviceV1, mimes: &[&str], data: Vec<u8>) {
+    let (Some(manager), Some(conn)) = (manager(), link()) else {
+        return;
+    };
+    let s = manager.create_data_source(&conn.qh, Arc::new(data));
+    for mime in mimes {
+        s.offer((*mime).to_owned());
+    }
+    device.set_selection(Some(&s));
+    conn.flush();
 }
 
 /// The offers going on, which go when another takes their place.
@@ -221,26 +273,185 @@ impl Dispatch<offer::ZwlrDataControlOfferV1, Mimes> for Conn {
     }
 }
 
-impl Dispatch<source::ZwlrDataControlSourceV1, Arc<String>> for Conn {
+/// The user data of the writer's device: what it is sent is never read.
+struct WriteOnly;
+
+impl Dispatch<device::ZwlrDataControlDeviceV1, WriteOnly> for Conn {
+    fn event(
+        _: &mut Self,
+        _: &device::ZwlrDataControlDeviceV1,
+        event: device::Event,
+        _: &WriteOnly,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        // Every selection comes as an offer, this program's own and the primary one included.
+        // Destroyed unread at once, they don't pile up over a session of copies.
+        if let device::Event::Selection { id: Some(offer) }
+        | device::Event::PrimarySelection { id: Some(offer) } = event
+        {
+            offer.destroy();
+        }
+    }
+
+    event_created_child!(Conn, device::ZwlrDataControlDeviceV1, [
+        device::EVT_DATA_OFFER_OPCODE => (offer::ZwlrDataControlOfferV1, ()),
+    ]);
+}
+
+// The writer's offers: not even the types they come in are kept.
+wayland_client::delegate_noop!(Conn: ignore offer::ZwlrDataControlOfferV1);
+
+impl Dispatch<source::ZwlrDataControlSourceV1, Arc<Vec<u8>>> for Conn {
     fn event(
         _: &mut Self,
         source: &source::ZwlrDataControlSourceV1,
         event: source::Event,
-        text: &Arc<String>,
+        data: &Arc<Vec<u8>>,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
         match event {
-            source::Event::Send { fd, .. } => {
-                let text = text.clone();
-                std::thread::spawn(move || {
-                    let _ = std::fs::File::from(fd).write_all(text.as_bytes());
-                });
-            }
+            source::Event::Send { fd, .. } => serve(fd, data.clone()),
             source::Event::Cancelled => source.destroy(),
             _ => {}
         }
     }
 }
 
+/// Writes all of `data` to whoever asked for it, on a thread of its own: a reader that is slow, or
+/// a picture bigger than a pipe holds, doesn't stop the connection's thread.
+fn serve(fd: impl Into<std::fs::File>, data: Arc<Vec<u8>>) {
+    let file = fd.into();
+    std::thread::spawn(move || {
+        let mut file = file;
+        // A reader may hand over a pipe that doesn't block (smithay's XWM does), and `write_all`
+        // would stop where it is first full. This end is ours: the reader's keeps its own.
+        let _ = rustix::io::ioctl_fionbio(&file, false);
+        let _ = file.write_all(&data);
+    });
+}
+
 wayland_client::delegate_noop!(Conn: ignore manager::ZwlrDataControlManagerV1);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What is served is all of it: more than a pipe holds at once, through a pipe that doesn't
+    /// block, as smithay's XWM hands over for an X11 paste, to a reader that starts late.
+    #[test]
+    fn data_is_served_whole() {
+        use rustix::pipe::{PipeFlags, pipe_with};
+        let data: Vec<u8> = (0..3 << 20).map(|i: u32| (i % 251) as u8).collect();
+        let (read, write) = pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK).expect("a pipe");
+        serve(write, Arc::new(data.clone()));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        // The reader's end of its own blocks, so it reads to the end.
+        rustix::io::ioctl_fionbio(&read, false).expect("a blocking read end");
+        let mut got = Vec::new();
+        std::fs::File::from(read)
+            .read_to_end(&mut got)
+            .expect("what was served");
+        assert!(got == data, "{} bytes of {}", got.len(), data.len());
+    }
+
+    /// The writer's device asks no offer for what is in it, and destroys every one, the primary
+    /// selection's too. The compositor is the other end of a socket, written by hand.
+    #[test]
+    fn the_writer_reads_nothing_and_keeps_no_offer() {
+        use std::os::unix::net::UnixStream;
+        use wayland_client::protocol::wl_seat::WlSeat;
+
+        let (client, mut server) = UnixStream::pair().expect("a socket pair");
+        // The globals on the registry (2), then the end of the roundtrip (callback 3).
+        let registry = [
+            message(
+                2,
+                0,
+                [uint(1), string("zwlr_data_control_manager_v1"), uint(2)],
+            ),
+            message(2, 0, [uint(2), string("wl_seat"), uint(7)]),
+            message(3, 0, [uint(0)]),
+        ];
+        server
+            .write_all(&registry.concat())
+            .expect("the globals sent");
+        let conn = Connection::from_socket(client).expect("a connection");
+        let (globals, mut queue) =
+            wayland_client::globals::registry_queue_init::<Conn>(&conn).expect("the globals");
+        let qh = queue.handle();
+        let manager: manager::ZwlrDataControlManagerV1 =
+            globals.bind(&qh, 2..=2, ()).expect("a manager");
+        let seat: WlSeat = globals.bind(&qh, 1..=7, ()).expect("a seat");
+        let device = manager.get_data_device(&seat, &qh, WriteOnly);
+        let d = device.id().protocol_id();
+
+        // Text on the clipboard, then in the primary selection, each in an offer of its own.
+        let offers = [0xff00_0000, 0xff00_0001];
+        let mut said = Vec::new();
+        for (offer, selection) in offers.into_iter().zip([1, 3]) {
+            said.push(message(d, 0, [uint(offer)]));
+            said.push(message(offer, 0, [string("text/plain;charset=utf-8")]));
+            said.push(message(d, selection, [uint(offer)]));
+        }
+        server.write_all(&said.concat()).expect("the offers sent");
+        queue
+            .blocking_dispatch(&mut Conn::empty())
+            .expect("the offers");
+        conn.flush().expect("the answer");
+
+        server
+            .set_nonblocking(true)
+            .expect("a socket that doesn't wait");
+        let mut asked = Vec::new();
+        let _ = server.read_to_end(&mut asked);
+        let asked = requests(&asked);
+        for offer in offers {
+            // An offer's requests: receive (0) and destroy (1).
+            assert!(
+                !asked.contains(&(offer, 0)),
+                "offer {offer:#x} read: {asked:?}"
+            );
+            assert!(
+                asked.contains(&(offer, 1)),
+                "offer {offer:#x} kept: {asked:?}"
+            );
+        }
+    }
+
+    /// A message on the wire: the object, its size and opcode, then the arguments.
+    fn message<const N: usize>(object: u32, opcode: u32, args: [Vec<u8>; N]) -> Vec<u8> {
+        let args = args.concat();
+        let size = (8 + args.len()) as u32;
+        [uint(object), uint(size << 16 | opcode), args].concat()
+    }
+
+    fn uint(n: u32) -> Vec<u8> {
+        n.to_ne_bytes().to_vec()
+    }
+
+    /// Its length with the nul, then it, padded to 4 bytes.
+    fn string(s: &str) -> Vec<u8> {
+        let mut out = uint(s.len() as u32 + 1);
+        out.extend(s.as_bytes());
+        out.resize(4 + (s.len() + 1).next_multiple_of(4), 0);
+        out
+    }
+
+    /// The messages in `bytes`, as their object and opcode.
+    fn requests(mut bytes: &[u8]) -> Vec<(u32, u32)> {
+        let mut out = Vec::new();
+        while bytes.len() >= 8 {
+            let word = |at: usize| u32::from_ne_bytes(bytes[at..at + 4].try_into().expect("4"));
+            let (object, head) = (word(0), word(4));
+            let size = (head >> 16) as usize;
+            if size < 8 || size > bytes.len() {
+                break;
+            }
+            out.push((object, head & 0xffff));
+            bytes = &bytes[size..];
+        }
+        out
+    }
+}

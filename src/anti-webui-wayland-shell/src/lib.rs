@@ -81,7 +81,7 @@ pub use battery::{Battery, BatteryDevice, BatteryKind, BatteryState, battery};
 #[cfg(feature = "bluetooth")]
 pub use bluetooth::{Bluetooth, BluetoothAdapter, BluetoothDevice, bluetooth};
 pub use capture::{Capture, CaptureOptions, CaptureSource, CaptureTarget, capture, thumbnail};
-pub use clipboard::{Clipboard, clipboard};
+pub use clipboard::{Clipboard, ClipboardWriter, clipboard, clipboard_writer};
 pub use idle::{Idle, idle};
 pub use lock::{LockState, SessionLock, lock_session, lock_state, spawn_lock_session};
 #[cfg(feature = "media")]
@@ -127,11 +127,11 @@ use std::sync::Mutex;
 
 pub mod prelude {
     pub use crate::{
-        Anchor, Capture, CaptureOptions, CaptureSource, CaptureTarget, Clipboard, Every, Exclusive,
-        Idle, InputRegion, Keyboard, Layer, LayerHandle, LayerOptions, LayerSize, LocalTime,
-        Margin, Output, OutputTransform, ServiceError, Shell, ShellError, Toplevel, Toplevels,
-        Workspace, WorkspaceAction, WorkspaceSource, Workspaces, capture, clipboard,
-        current_output, for_each_output, idle, local_time, open_layer, outputs,
+        Anchor, Capture, CaptureOptions, CaptureSource, CaptureTarget, Clipboard, ClipboardWriter,
+        Every, Exclusive, Idle, InputRegion, Keyboard, Layer, LayerHandle, LayerOptions, LayerSize,
+        LocalTime, Margin, Output, OutputTransform, ServiceError, Shell, ShellError, Toplevel,
+        Toplevels, Workspace, WorkspaceAction, WorkspaceSource, Workspaces, capture, clipboard,
+        clipboard_writer, current_output, for_each_output, idle, local_time, open_layer, outputs,
         spawn_for_each_output, spawn_layer, thumbnail, toplevels, workspaces,
     };
     #[cfg(feature = "apps")]
