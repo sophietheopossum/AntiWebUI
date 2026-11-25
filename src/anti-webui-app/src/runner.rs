@@ -216,13 +216,20 @@ impl Runner {
             });
             let pixels = presenter.gpu().render_to_rgba(renderer, scene);
             let path = format!("{path}{suffix}");
-            let _ = crate::headless::write_png(path.as_str(), scene.width, scene.height, &pixels);
-            eprintln!(
-                "[anti-webui] frame {}x{} scale {:.3} -> {path}",
-                scene.width,
-                scene.height,
-                self.ui.scale().as_f64()
-            );
+            match crate::headless::write_png(path.as_str(), scene.width, scene.height, &pixels) {
+                Ok(()) => eprintln!(
+                    "[anti-webui] frame {}x{} scale {:.3} -> {path}",
+                    scene.width,
+                    scene.height,
+                    self.ui.scale().as_f64()
+                ),
+                Err(e) => eprintln!(
+                    "[anti-webui] frame {}x{} scale {:.3} could not be written to {path}: {e}",
+                    scene.width,
+                    scene.height,
+                    self.ui.scale().as_f64()
+                ),
+            }
         }
     }
 
