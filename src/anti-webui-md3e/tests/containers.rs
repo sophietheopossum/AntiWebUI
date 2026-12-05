@@ -10,6 +10,7 @@ use anti_webui_md3e::components::{
     navigation_drawer, outlined_card, segmented_list, side_sheet, styled_list_item,
     vertical_divider,
 };
+use anti_webui_md3e::{ColorScheme, set_color_scheme};
 use common::*;
 
 #[test]
@@ -107,16 +108,45 @@ fn a_list_item_changes_shape_with_what_happens_to_it() {
     });
     let radii = |ui: &mut _| settle(ui);
     let scene = radii(&mut ui);
-    assert!(colored(&scene, C.secondary_container).is_empty());
+    assert!(colored(&scene, C.selected_container).is_empty());
     pointer_at(&mut ui, 100.0, 20.0);
     settle(&mut ui);
     pointer_at(&mut ui, 900.0, 700.0);
     on.set(true);
     let scene = settle(&mut ui);
-    let item = colored(&scene, C.secondary_container)
+    let item = colored(&scene, C.selected_container)
         .pop()
         .expect("selected");
     assert_eq!(item.radii, [16.0; 4]);
+}
+
+#[test]
+fn a_selected_list_item_has_the_colors_for_it() {
+    set_color_scheme(OWN_SELECTION);
+    let c = OWN_SELECTION;
+    let mut ui = start_ui(|| {
+        div().w(300.0).child(styled_list_item(
+            "Item",
+            ListItemStyle::new()
+                .supporting("More")
+                .selected_when(|| true),
+        ))
+    });
+    let scene = settle(&mut ui);
+    assert_eq!(colored(&scene, c.selected_container).len(), 1, "the fill");
+    let runs = all_glyphs(&scene);
+    assert_eq!(runs.len(), 2, "the headline and the supporting text");
+    for run in &runs {
+        assert_eq!(run.color, c.on_selected_container.snapped());
+    }
+    pointer_at(&mut ui, 100.0, 20.0);
+    let scene = settle(&mut ui);
+    assert_eq!(
+        layer_colors(&scene),
+        [c.on_selected_container.premultiplied()],
+        "the state layer"
+    );
+    set_color_scheme(ColorScheme::light());
 }
 
 #[test]
@@ -129,7 +159,7 @@ fn a_segmented_list_is_rounded_on_the_outside() {
             }))
     });
     let scene = settle(&mut ui);
-    let items = colored(&scene, C.secondary_container);
+    let items = colored(&scene, C.selected_container);
     assert_eq!(items.len(), 3);
     assert_eq!(items[1].rect.y - items[0].rect.bottom(), 2);
 }

@@ -13,6 +13,14 @@ use std::time::{Duration, Instant};
 
 pub const C: ColorScheme = ColorScheme::light();
 
+/// `C` with chosen things filled, drawn on and focused in colors of their own, not Material's.
+pub const OWN_SELECTION: ColorScheme = ColorScheme {
+    selected_container: rgb(0xff0000),
+    on_selected_container: rgb(0x0a0709),
+    focus_indicator: rgb(0x00ff00),
+    ..ColorScheme::light()
+};
+
 pub fn start_ui(view: impl FnOnce() -> Div + 'static) -> Ui {
     let mut ui = Ui::new(view);
     ui.handle_event(WindowEvent::Resized {
@@ -61,6 +69,20 @@ pub fn key(ui: &mut Ui, named: NamedKey) {
             modifiers: Modifiers::default(),
             pressed,
             repeat: false,
+        }));
+    }
+    ui.update();
+}
+
+/// A press of a key held down, after the first: one with `repeat`, then its release.
+pub fn key_repeated(ui: &mut Ui, named: NamedKey) {
+    for (pressed, repeat) in [(true, true), (false, false)] {
+        ui.handle_event(WindowEvent::Key(KeyEvent {
+            key: Key::Named(named),
+            text: None,
+            modifiers: Modifiers::default(),
+            pressed,
+            repeat,
         }));
     }
     ui.update();
@@ -147,6 +169,17 @@ pub fn shaders(scene: &Scene) -> Vec<ShaderDraw> {
         .collect()
 }
 
+/// The colors of the state layers in a scene, premultiplied: the first thing their shader takes.
+pub fn layer_colors(scene: &Scene) -> Vec<[f32; 4]> {
+    shaders(scene)
+        .iter()
+        .map(|s| {
+            let p = s.paint.params();
+            std::array::from_fn(|i| f32::from_ne_bytes(p[4 * i..4 * i + 4].try_into().unwrap()))
+        })
+        .collect()
+}
+
 pub fn glyphs(scene: &Scene) -> Vec<GlyphRun> {
     scene
         .primitives
@@ -157,6 +190,39 @@ pub fn glyphs(scene: &Scene) -> Vec<GlyphRun> {
         })
         .collect()
 }
+
+/// The glyph runs of a scene and of the layers in it, with where they are in the window.
+pub fn all_glyphs(scene: &Scene) -> Vec<GlyphRun> {
+    let mut all = Vec::new();
+    for p in &scene.primitives {
+        match p {
+            Primitive::Glyphs(g) => all.push(g.clone()),
+            Primitive::Layer(l) => all.extend(all_glyphs(&l.content).into_iter().map(|mut g| {
+                for glyph in &mut g.glyphs {
+                    glyph.x += l.origin.x as f32;
+                    glyph.y += l.origin.y as f32;
+                }
+                g
+            })),
+            _ => {}
+        }
+    }
+    all
+}
+
+/// The length of the font file each run of `letters` glyphs in a scene is drawn from, in the order
+/// they are drawn: the runs of labels of that length, and not of icons, which are one glyph.
+pub fn fonts_of(scene: &Scene, letters: usize) -> Vec<usize> {
+    all_glyphs(scene)
+        .iter()
+        .filter(|g| g.glyphs.len() == letters)
+        .map(|g| g.font.data.data().len())
+        .collect()
+}
+
+/// How long the file of Roboto Flex is that comes with the crate. A label drawn from a font
+/// file of another length is not in Roboto Flex.
+pub const ROBOTO_FLEX: usize = include_bytes!("../../fonts/RobotoFlex.ttf").len();
 
 pub fn popups_shown(ui: &mut Ui) -> Vec<PopupParams> {
     ui.update();

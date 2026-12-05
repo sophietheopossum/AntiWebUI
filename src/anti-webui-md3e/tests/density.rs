@@ -5,8 +5,9 @@ mod common;
 
 use anti_webui::prelude::*;
 use anti_webui_md3e::components::{
-    ButtonStyle, TextFieldStyle, connected_button_group, dropdown_field, icon_button,
-    outlined_button, outlined_text_field, slider, switch, tab, tabs,
+    ButtonStyle, DrawerItemStyle, TextFieldStyle, connected_button_group, dropdown_field,
+    icon_button, outlined_button, outlined_text_field, slider, styled_drawer_item, switch, tab,
+    tabs, typed_dropdown_field,
 };
 use anti_webui_md3e::{Density, density, icons, set_density};
 use common::*;
@@ -94,4 +95,70 @@ fn the_label_of_a_compact_field_floats_on_its_outline() {
         glyphs(&scene).iter().any(|g| g.size == 13.0),
         "what is typed, in the compact body"
     );
+}
+
+/// As high as the compact tabs and fields, and as round; a 20 icon, then 8 to a 13 label. An item
+/// without an icon starts with its label.
+#[test]
+fn compact_drawer_items_are_smaller_and_need_no_icon() {
+    set_density(Density::Compact);
+    let mut ui = start_ui(move || {
+        div()
+            .w(200.0)
+            .flex()
+            .flex_col()
+            .child(styled_drawer_item(
+                "Inbox",
+                || true,
+                DrawerItemStyle::new().icon(icons::INBOX),
+            ))
+            .child(styled_drawer_item("Sent", || true, DrawerItemStyle::new()))
+    });
+    let scene = settle(&mut ui);
+    let items = colored(&scene, C.selected_container);
+    assert_eq!(items.len(), 2);
+    for item in &items {
+        assert_eq!(item.rect.height, 36);
+        assert_eq!(item.radii, [18.0; 4]);
+    }
+    let runs = all_glyphs(&scene);
+    let mut sizes: Vec<f32> = runs.iter().map(|g| g.size).collect();
+    sizes.sort_by(f32::total_cmp);
+    assert_eq!(sizes, [13.0, 13.0, 20.0], "two labels and one icon");
+    let start = |letters: usize| {
+        runs.iter()
+            .find(|g| g.glyphs.len() == letters && g.size == 13.0)
+            .expect("the label")
+            .glyphs[0]
+            .x
+    };
+    let (with_icon, without) = (items[0].rect.x as f32, items[1].rect.x as f32);
+    assert!((start(5) - with_icon - 40.0).abs() < 0.5, "12, the icon, 8");
+    assert!((start(4) - without - 12.0).abs() < 0.5, "12 in");
+}
+
+/// How high a typed dropdown is under the density this thread has.
+fn typed_dropdown_height() -> f32 {
+    let height = signal(0.0f32);
+    let mut ui = start_ui(move || {
+        div().flex().flex_col().items_start().child(
+            typed_dropdown_field(
+                signal(1u32),
+                || vec![(1u32, "One".to_string())],
+                |v| v.to_string(),
+                TextFieldStyle::new(),
+                true,
+            )
+            .on_resized(move |_, h| height.set(h)),
+        )
+    });
+    settle(&mut ui);
+    height.get()
+}
+
+#[test]
+fn a_typed_dropdown_is_as_high_as_a_text_field_of_its_density() {
+    assert_eq!(typed_dropdown_height(), 56.0);
+    set_density(Density::Compact);
+    assert_eq!(typed_dropdown_height(), 36.0);
 }

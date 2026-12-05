@@ -2,16 +2,21 @@
 //! Jetpack Compose. See `docs/design/20-md3e-components.md`.
 
 use super::icon::sized_icon;
-use super::menu::{MenuItem, MenuStyle, styled_menu};
+use super::menu::{MenuItem, MenuStyle, menu_item, rebuilt_menu, styled_menu};
 use super::surface::{When, when};
 use crate::color::{ColorScheme, color_scheme};
 use crate::icons;
 use crate::motion::{fast_effects, fast_spatial, slow_effects};
 use crate::typography::{FONT_FAMILY, TextStyle};
 use anti_webui::prelude::*;
+use std::cell::Cell;
 use std::rc::Rc;
 
 const WIDTH: f32 = 280.0;
+
+/// How high the menu of a [`typed_dropdown_field`] goes before it scrolls, unless its style says
+/// otherwise: as high as the standard pull-down list.
+const MENU_HEIGHT: f32 = 280.0;
 
 /// The sizes of a text field of a density.
 #[derive(Clone, Copy)]
@@ -108,6 +113,8 @@ pub struct TextFieldStyle {
     error: Option<When>,
     disabled: Option<When>,
     input_ref: Option<NodeRef>,
+    menu_height: Option<f32>,
+    family: Option<FontFamily>,
 }
 
 impl TextFieldStyle {
@@ -198,6 +205,33 @@ impl TextFieldStyle {
         self.input_ref = Some(input_ref);
         self
     }
+
+    /// For a dropdown: the most its menu is high, in logical pixels, past which it scrolls.
+    /// [`dropdown_field`] has no such height unless it is given here.
+    pub fn menu_max_height(mut self, height: f32) -> Self {
+        self.menu_height = Some(height);
+        self
+    }
+
+    /// The family of what is typed or chosen, and of the text around it, instead of Roboto Flex:
+    /// monospace for values that line up with others, say. A dropdown's menu says its options in
+    /// it too. The label above stays in Roboto Flex, and sizes stay those of the field.
+    pub fn font_family(mut self, family: impl Into<FontFamily>) -> Self {
+        self.family = Some(family.into());
+        self
+    }
+}
+
+/// What a dropdown changes in the field it is made of.
+#[derive(Clone, Copy, Default)]
+struct Dropdown {
+    /// Looks as it does with the focus while this is true: while its menu, which has the focus
+    /// then, is open.
+    open: Option<Signal<bool>>,
+    /// The pointer over it is a hand, not the text cursor, for it is pressed, not typed in.
+    pointer: bool,
+    /// What it shows ends in "…" when it is too long for the field.
+    ellipsis: bool,
 }
 
 /// The colors a text field has now.
@@ -263,12 +297,12 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 
 /// A text field on a filled background, bound to `value`.
 pub fn text_field(value: Signal<String>, style: TextFieldStyle) -> Div {
-    build(value, style, false, None)
+    build(value, style, false, None, Dropdown::default())
 }
 
 /// A text field with an outline, bound to `value`.
 pub fn outlined_text_field(value: Signal<String>, style: TextFieldStyle) -> Div {
-    build(value, style, true, None)
+    build(value, style, true, None, Dropdown::default())
 }
 
 fn build(
@@ -276,6 +310,7 @@ fn build(
     style: TextFieldStyle,
     outlined: bool,
     field_ref: Option<NodeRef>,
+    dropdown: Dropdown,
 ) -> Div {
     crate::ensure_ready();
     let m = Metrics::now();
@@ -294,6 +329,8 @@ fn build(
         error,
         disabled,
         input_ref,
+        menu_height: _,
+        family,
     } = style;
     // The input always has a ref: a press anywhere on the field gives it the
     // focus (below), as in Compose, not only a press on the text itself.
@@ -304,16 +341,13 @@ fn build(
     let multiline = rows.is_some();
     let is_error = when(error);
     let is_off = when(disabled);
-    let focused = signal(false);
+    let has_focus = signal(false);
+    let focused = move || has_focus.get() || dropdown.open.is_some_and(|open| open.get());
     let empty = move || value.with(|v| v.is_empty());
 
     let floated = follow(
         move || {
-            if focused.get() || !empty() {
-                1.0f32
-            } else {
-                0.0
-            }
+            if focused() || !empty() { 1.0f32 } else { 0.0 }
         },
         fast_spatial(),
     );
@@ -322,7 +356,7 @@ fn build(
         field_colors(
             &color_scheme(),
             outlined,
-            focused.get(),
+            focused(),
             color_error(),
             color_off(),
         )
@@ -338,7 +372,7 @@ fn build(
     let thick_off = is_off.clone();
     let thickness = follow(
         move || {
-            if focused.get() && !thick_off() {
+            if focused() && !thick_off() {
                 2.0f32
             } else {
                 1.0
@@ -351,7 +385,7 @@ fn build(
         move || {
             if !empty() {
                 0.0f32
-            } else if focused.get() || !has_label {
+            } else if focused() || !has_label {
                 1.0
             } else {
                 0.0
@@ -365,7 +399,7 @@ fn build(
     );
     let affix = follow(
         move || {
-            if focused.get() || !empty() || !has_label {
+            if focused() || !empty() || !has_label {
                 1.0f32
             } else {
                 0.0
@@ -397,7 +431,7 @@ fn build(
     } else {
         text_input()
     };
-    input = m.text.apply(input);
+    input = m.text.apply_family(input, &family);
     let input_off = is_off.clone();
     let input_colors = colors.clone();
     let told = label.clone();
@@ -432,20 +466,28 @@ fn build(
                 s
             }
         })
-        .on_focus_change(move |on| focused.set(on));
+        .on_focus_change(move |on| has_focus.set(on));
     input = input.node_ref(field_ref);
+    if dropdown.pointer {
+        input = input.cursor(CursorIcon::Pointer);
+    }
+    if dropdown.ellipsis {
+        input = input.text_ellipsis();
+    }
 
     let row_text = {
         let side = colors.clone();
+        let family = family.clone();
         move |line: String| {
             let side = side.clone();
             m.text
-                .apply(
+                .apply_family(
                     div()
                         .flex_none()
                         .pt(input_top)
                         .pb(input_bottom)
                         .child(text(line)),
+                    &family,
                 )
                 .dyn_style(move |s| {
                     s.text_color(side().side)
@@ -468,7 +510,10 @@ fn build(
         .children(placeholder.map(|line| {
             let side = colors.clone();
             m.text
-                .apply(div().absolute().left(0.0).top(input_top).child(text(line)))
+                .apply_family(
+                    div().absolute().left(0.0).top(input_top).child(text(line)),
+                    &family,
+                )
                 .pointer_events_none()
                 .dyn_style(move |s| {
                     s.text_color(side().side)
@@ -530,7 +575,11 @@ fn build(
         .items_stretch()
         .w_full()
         .min_h(height)
-        .cursor(CursorIcon::Text)
+        .cursor(if dropdown.pointer {
+            CursorIcon::Pointer
+        } else {
+            CursorIcon::Text
+        })
         .dyn_style(move |s| {
             let s = if outlined {
                 s.rounded(4.0)
@@ -553,9 +602,12 @@ fn build(
             .flex()
             .items_center()
             .justify_center()
-            .cursor(CursorIcon::Default)
             .dyn_style(move |s| s.text_color(colors().side))
             .child(view);
+        // A dropdown's arrow has the field's pointer: a hand, or the arrow while it is off.
+        if !dropdown.pointer {
+            slot = slot.cursor(CursorIcon::Default);
+        }
         let style = slot.style_mut();
         if left {
             style.inset_left = Some(Length::Px(m.icon_pad));
@@ -613,7 +665,8 @@ fn build(
         .children(below)
 }
 
-/// A text field that opens a menu to choose from: the exposed dropdown menu of Compose.
+/// A text field that opens a menu to choose from: the exposed dropdown menu of Compose. A value
+/// too long for the field ends in "…" there; the menu shows it whole.
 pub fn dropdown_field(
     value: Signal<String>,
     options: Vec<String>,
@@ -639,6 +692,13 @@ pub fn dropdown_field(
                 })
         })
         .collect();
+    let mut menu_style = MenuStyle::new().anchor(anchor).match_anchor_width();
+    if let Some(height) = style.menu_height {
+        menu_style = menu_style.max_height(height);
+    }
+    if let Some(family) = &style.family {
+        menu_style = menu_style.font_family(family.clone());
+    }
     let style = TextFieldStyle {
         read_only: true,
         trailing: Some(
@@ -648,7 +708,11 @@ pub fn dropdown_field(
         ),
         ..style
     };
-    build(value, style, outlined, None)
+    let dropdown = Dropdown {
+        ellipsis: true,
+        ..Dropdown::default()
+    };
+    build(value, style, outlined, None, dropdown)
         .node_ref(anchor)
         .cursor(CursorIcon::Pointer)
         .on_pointer_down(move |_| open.update(|o| *o = !*o))
@@ -656,6 +720,137 @@ pub fn dropdown_field(
             move || open.get(),
             move || open.set(false),
             vec![items],
-            MenuStyle::new().anchor(anchor).match_anchor_width(),
+            menu_style,
+        ))
+}
+
+/// A dropdown over values of any type that can be compared: [`dropdown_field`] with each option a
+/// value and what it says. `options` is read again when what it reads changes, and a menu open
+/// then goes. The field says what the first option equal to the value says, or `fallback` of the
+/// value when none is, and the menu marks that option and opens on it, also when it is opened
+/// again while it still fades out. A press of the primary button opens the menu, and so do Down,
+/// Enter and Space; a key held down opens it once. The keys then go through it and choose, and
+/// when the keys opened it the field has the focus again when it closes. It doesn't open with no
+/// options or while disabled. Choosing sets the value, even to what it is. The menu goes 280 high
+/// before it scrolls, unless [`TextFieldStyle::menu_max_height`] says otherwise. What the field
+/// says ends in "…" when it is too long for it; the menu shows it whole.
+pub fn typed_dropdown_field<T: Clone + PartialEq + 'static>(
+    value: impl Into<Binding<T>>,
+    options: impl Fn() -> Vec<(T, String)> + 'static,
+    fallback: impl Fn(&T) -> String + 'static,
+    style: TextFieldStyle,
+    outlined: bool,
+) -> Div {
+    let value = value.into();
+    let options = memo(move || Rc::new(options()));
+    let open = signal(false);
+    // The keys opened it, so the field gets the focus back when it closes.
+    let keyed = signal(false);
+    // The options changed since it opened: what it shows must not come back.
+    let stale = signal(false);
+    let said = signal(String::new());
+    effect(move || {
+        let now = value.get();
+        let label = options.with(|o| o.iter().find(|(v, _)| *v == now).map(|(_, l)| l.clone()));
+        said.set_if_changed(label.unwrap_or_else(|| fallback(&now)));
+    });
+    let started = Cell::new(false);
+    effect(move || {
+        options.with(|_| ());
+        if started.replace(true) {
+            stale.set(true);
+            open.set(false);
+        }
+    });
+    let input = style.input_ref.unwrap_or_else(node_ref);
+    effect(move || {
+        if !open.get() && untrack(|| keyed.get()) {
+            keyed.set(false);
+            input.focus();
+        }
+    });
+    let off = when(style.disabled.clone());
+    let pointer_off = off.clone();
+    let can_open = move || !off() && untrack(|| options.with(|o| !o.is_empty()));
+    let show = move || {
+        stale.set(false);
+        open.set(true);
+    };
+    let turn = follow(
+        move || if open.get() { 180.0f32 } else { 0.0 },
+        fast_spatial(),
+    );
+    let anchor = node_ref();
+    let groups = move || {
+        let options = untrack(|| options.get());
+        let items = options.iter().map(|(v, label)| {
+            let (shown, chosen) = (v.clone(), v.clone());
+            menu_item(label.clone())
+                .selected_when(move || value.get() == shown)
+                .on_click(move || {
+                    value.set(chosen.clone());
+                    open.set(false);
+                })
+        });
+        vec![items.collect()]
+    };
+    let mut menu_style = MenuStyle::new()
+        .anchor(anchor)
+        .match_anchor_width()
+        .max_height(style.menu_height.unwrap_or(MENU_HEIGHT))
+        .open_on_selected()
+        .stale(stale);
+    if let Some(family) = &style.family {
+        menu_style = menu_style.font_family(family.clone());
+    }
+    let style = TextFieldStyle {
+        read_only: true,
+        input_ref: Some(input),
+        trailing: Some(
+            sized_icon(icons::ARROW_DROP_DOWN, Metrics::now().icon)
+                .dyn_style(move |s| s.rotate(turn.get()))
+                .into_view(),
+        ),
+        ..style
+    };
+    let dropdown = Dropdown {
+        open: Some(open),
+        pointer: true,
+        ellipsis: true,
+    };
+    let can_press = can_open.clone();
+    build(said, style, outlined, None, dropdown)
+        .node_ref(anchor)
+        .dyn_style(move |s| {
+            s.cursor(if pointer_off() {
+                CursorIcon::Default
+            } else {
+                CursorIcon::Pointer
+            })
+        })
+        .on_pointer_down(move |e| {
+            if open.get_untracked() {
+                open.set(false);
+            } else if e.button == Some(PointerButton::Primary) && can_press() {
+                keyed.set(false);
+                show();
+            }
+        })
+        .on_key_down(move |e| {
+            let opens = matches!(
+                e.key,
+                Key::Named(NamedKey::ArrowDown | NamedKey::Enter | NamedKey::Space)
+            );
+            if opens && !e.repeat && !open.get_untracked() && can_open() {
+                e.prevent_default();
+                keyed.set(true);
+                show();
+            }
+        })
+        .child(rebuilt_menu(
+            move || open.get(),
+            move || open.set(false),
+            groups,
+            menu_style,
         ))
 }

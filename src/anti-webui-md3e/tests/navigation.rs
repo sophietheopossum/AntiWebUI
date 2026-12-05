@@ -7,12 +7,12 @@ use anti_webui::core::event::{Modifiers, ScrollPhase, ScrollSource, WindowEvent}
 use anti_webui::core::geometry::PointF;
 use anti_webui::prelude::*;
 use anti_webui_md3e::components::{
-    AppBarKind, AppBarScroll, TabsStyle, ToolbarStyle, TopAppBar, bottom_app_bar, drawer_item,
-    flexible_bottom_app_bar, floating_toolbar, floating_toolbar_with_fab, nav_item, navigation_bar,
-    navigation_rail, short_navigation_bar, styled_tabs, tab, tabs, top_app_bar, top_app_bar_over,
-    wide_navigation_rail,
+    AppBarKind, AppBarScroll, DrawerItemStyle, TabsStyle, ToolbarStyle, TopAppBar, bottom_app_bar,
+    drawer_item, flexible_bottom_app_bar, floating_toolbar, floating_toolbar_with_fab, nav_item,
+    navigation_bar, navigation_rail, short_navigation_bar, styled_drawer_item, styled_tabs, tab,
+    tabs, top_app_bar, top_app_bar_over, wide_navigation_rail,
 };
-use anti_webui_md3e::icons;
+use anti_webui_md3e::{ColorScheme, icons, set_color_scheme};
 use common::*;
 
 fn items() -> Vec<anti_webui_md3e::components::NavItem> {
@@ -34,7 +34,7 @@ fn the_indicator_of_a_bar_grows_from_the_middle_of_the_selected_item() {
         ))
     });
     let scene = settle(&mut ui);
-    let pill = colored(&scene, C.secondary_container)
+    let pill = colored(&scene, C.selected_container)
         .pop()
         .expect("the indicator");
     assert_eq!((pill.rect.width, pill.rect.height), (56, 32));
@@ -72,12 +72,12 @@ fn the_icon_of_the_selected_item_is_above_its_indicator() {
     for (i, p) in scene.primitives.iter().enumerate() {
         match p {
             anti_webui::core::scene::Primitive::Quad(q)
-                if q.background == C.secondary_container.snapped() =>
+                if q.background == C.selected_container.snapped() =>
             {
                 pill_at = Some(i);
             }
             anti_webui::core::scene::Primitive::Glyphs(g)
-                if g.color == C.on_secondary_container.snapped() =>
+                if g.color == C.on_selected_container.snapped() =>
             {
                 icon_at = Some(i);
             }
@@ -128,7 +128,7 @@ fn a_wide_rail_opens_and_its_items_change_layout() {
     });
     let scene = settle(&mut ui);
     assert_eq!(place.rect().unwrap().width, 96);
-    let pill = colored(&scene, C.secondary_container)
+    let pill = colored(&scene, C.selected_container)
         .pop()
         .expect("the indicator");
     assert_eq!(
@@ -143,7 +143,7 @@ fn a_wide_rail_opens_and_its_items_change_layout() {
     assert!(widest > 220, "it bounced to {widest}");
     let scene = settle(&mut ui);
     assert_eq!(place.rect().unwrap().width, 220);
-    let pill = colored(&scene, C.secondary_container)
+    let pill = colored(&scene, C.selected_container)
         .pop()
         .expect("the indicator");
     assert_eq!(pill.rect.x, 20);
@@ -445,14 +445,79 @@ fn a_drawer_item_shows_what_is_selected() {
             .w(300.0)
             .child(drawer_item(icons::INBOX, "Inbox", move || on.get()))
     });
-    assert!(colored(&settle(&mut ui), C.secondary_container).is_empty());
+    assert!(colored(&settle(&mut ui), C.selected_container).is_empty());
     on.set(true);
     let scene = settle(&mut ui);
-    let item = colored(&scene, C.secondary_container)
+    let item = colored(&scene, C.selected_container)
         .pop()
         .expect("selected");
     assert_eq!(item.rect.height, 56);
     assert_eq!(item.radii, [28.0; 4]);
+}
+
+#[test]
+fn chosen_items_have_the_colors_for_them() {
+    set_color_scheme(OWN_SELECTION);
+    let c = OWN_SELECTION;
+    let drawer = node_ref();
+    let mut ui = start_ui(move || {
+        div()
+            .w(600.0)
+            .flex()
+            .flex_col()
+            .child(navigation_bar(items(), || 0, |_| {}))
+            .child(short_navigation_bar(items(), || 0, |_| {}, true))
+            .child(wide_navigation_rail(items(), || 0, |_| {}, || true, None))
+            .child(drawer_item(icons::INBOX, "Inbox", || true).node_ref(drawer))
+    });
+    let scene = settle(&mut ui);
+    assert_eq!(
+        colored(&scene, c.selected_container).len(),
+        4,
+        "the indicators of the bars and the open rail, and the drawer item"
+    );
+    assert!(colored(&scene, c.secondary_container).is_empty());
+    let on_them = all_glyphs(&scene)
+        .iter()
+        .filter(|g| g.color == c.on_selected_container.snapped())
+        .count();
+    assert_eq!(
+        on_them, 7,
+        "the bar's icon, and the icon and label of the short bar's item, the open rail's item \
+         and the drawer item"
+    );
+    let r = drawer.rect().expect("laid out");
+    pointer_at(
+        &mut ui,
+        (r.x + r.width / 2) as f32,
+        (r.y + r.height / 2) as f32,
+    );
+    let scene = settle(&mut ui);
+    assert_eq!(
+        layer_colors(&scene),
+        [c.on_selected_container.premultiplied()],
+        "the drawer item's state layer"
+    );
+    set_color_scheme(ColorScheme::light());
+}
+
+#[test]
+fn a_drawer_item_without_an_icon_starts_with_its_label() {
+    let mut ui = start_ui(move || {
+        div()
+            .w(300.0)
+            .child(styled_drawer_item("Inbox", || true, DrawerItemStyle::new()))
+    });
+    let scene = settle(&mut ui);
+    let item = colored(&scene, C.selected_container)
+        .pop()
+        .expect("selected");
+    assert_eq!(item.rect.height, 56);
+    assert_eq!(item.radii, [28.0; 4]);
+    let runs = all_glyphs(&scene);
+    assert_eq!(runs.len(), 1, "the label alone");
+    assert_eq!(runs[0].size, 14.0);
+    assert!((runs[0].glyphs[0].x - item.rect.x as f32 - 16.0).abs() < 0.5);
 }
 
 #[test]

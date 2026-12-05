@@ -60,6 +60,39 @@ fn a_seed_makes_the_scheme_upstream_makes() {
     }
 }
 
+/// `selected_container`, `on_selected_container` and `focus_indicator` are this crate's: Material
+/// draws those parts in `secondary_container`, `on_secondary_container` and `secondary`.
+#[test]
+fn the_roles_for_what_is_chosen_and_focused_are_materials_unless_set() {
+    use SchemeVariant::*;
+    let mut schemes = vec![
+        ColorScheme::light(),
+        ColorScheme::dark(),
+        ColorScheme::light().lerp(&ColorScheme::dark(), 0.4),
+    ];
+    for variant in [TonalSpot, Vibrant, Fidelity, Monochrome] {
+        for dark in [false, true] {
+            for contrast in [0.0, 1.0] {
+                schemes.push(ColorScheme::from_seed_with(
+                    rgb(0xfa2bec),
+                    SchemeOptions {
+                        variant,
+                        dark,
+                        contrast,
+                    },
+                ));
+            }
+        }
+    }
+    for (i, c) in schemes.into_iter().enumerate() {
+        assert_eq!(c.selected_container, c.secondary_container, "{i}");
+        assert_eq!(c.on_selected_container, c.on_secondary_container, "{i}");
+        assert_eq!(c.focus_indicator, c.secondary, "{i}");
+    }
+    assert_eq!(ColorScheme::light().selected_container, rgb(0xe8def8));
+    assert_eq!(ColorScheme::dark().focus_indicator, rgb(0xccc2dc));
+}
+
 #[test]
 fn variants_and_contrast_change_the_scheme() {
     let blue = rgb(0x0000ff);

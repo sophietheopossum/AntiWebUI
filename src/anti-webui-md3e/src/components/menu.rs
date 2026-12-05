@@ -2,13 +2,15 @@
 //! those of Jetpack Compose. See `docs/design/20-md3e-components.md`.
 
 use super::icon::sized_icon;
-use super::surface::{Corners, Ink, When, elevation_shadows, focus_ring, progress_of, round, when};
+use super::surface::{
+    Corners, Ink, When, elevation_shadows, focus_ring, focus_ring_inside, progress_of, round, when,
+};
 use crate::color::color_scheme;
 use crate::icons::{self, Symbol};
 use crate::motion::{fast_effects, fast_spatial};
 use crate::typography::TextStyle;
 use anti_webui::prelude::*;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// What a menu item says and has around that.
@@ -104,6 +106,10 @@ pub struct MenuStyle {
     placement: Placement,
     anchor: Option<NodeRef>,
     match_width: bool,
+    max_height: Option<f32>,
+    on_selected: bool,
+    stale: Option<Signal<bool>>,
+    family: Option<FontFamily>,
 }
 
 impl MenuStyle {
@@ -127,11 +133,61 @@ impl MenuStyle {
         self
     }
 
-    /// At least as wide as what it hangs from.
+    /// At least as wide as what it hangs from. Where that is `anchor` and it is wider than an item
+    /// can be, the items are as wide as the menu.
     pub fn match_anchor_width(mut self) -> Self {
         self.match_width = true;
         self
     }
+
+    /// The most each group is high, in logical pixels: the items of a taller group scroll inside
+    /// it, and the item the keys are on is kept in view. A group also gets shorter, and scrolls,
+    /// where the screen has less room than it needs, for the platform makes a menu shorter rather
+    /// than let it leave the screen. Without it a group is as high as its items.
+    pub fn max_height(mut self, height: f32) -> Self {
+        self.max_height = Some(height);
+        self
+    }
+
+    /// Opens with its first selected item lit, as the pointer lights an item, and in view, so that
+    /// the keys go on from there: for a menu of choices, like a dropdown's. Opened again while it
+    /// still fades out, it lights the item that is selected then.
+    pub fn open_on_selected(mut self) -> Self {
+        self.on_selected = true;
+        self
+    }
+
+    /// The family of what the items say, instead of Roboto Flex: monospace for values that line
+    /// up with others, say. Sizes and weights stay those of the menu.
+    pub fn font_family(mut self, family: impl Into<FontFamily>) -> Self {
+        self.family = Some(family.into());
+        self
+    }
+
+    /// Goes at once instead of fading out while `stale` is true: for items that are out of date
+    /// and must not come back if it opens again before it has faded.
+    pub(super) fn stale(mut self, stale: Signal<bool>) -> Self {
+        self.stale = Some(stale);
+        self
+    }
+}
+
+/// The most an item is wide, unless the menu is as wide as a wider anchor.
+const ITEM_WIDTH: f32 = 280.0;
+
+/// What the groups of a menu are built with. Submenus have the same, but for `widen`.
+#[derive(Clone)]
+struct Look {
+    vibrant: bool,
+    /// The anchor whose width, less the room beside the items, they may have when it is more than
+    /// [`ITEM_WIDTH`].
+    widen: Option<NodeRef>,
+    /// The most an item is wide this time it is open.
+    item_width: f32,
+    max_height: Option<f32>,
+    on_selected: bool,
+    stale: Option<Signal<bool>>,
+    family: Option<FontFamily>,
 }
 
 /// The behavior is the standard menu's (`menu_with`): the keys go through the items past the
@@ -140,6 +196,16 @@ pub fn styled_menu(
     open: impl Fn() -> bool + 'static,
     on_dismiss: impl Fn() + 'static,
     groups: Vec<Vec<MenuItem>>,
+    style: MenuStyle,
+) -> Show {
+    rebuilt_menu(open, on_dismiss, move || groups.clone(), style)
+}
+
+/// [`styled_menu`] with the groups that `groups` makes each time it opens.
+pub(super) fn rebuilt_menu(
+    open: impl Fn() -> bool + 'static,
+    on_dismiss: impl Fn() + 'static,
+    groups: impl Fn() -> Vec<Vec<MenuItem>> + 'static,
     style: MenuStyle,
 ) -> Show {
     crate::ensure_ready();
@@ -161,9 +227,17 @@ pub fn styled_menu(
     if style.match_width {
         options = options.match_anchor_width();
     }
-    let vibrant = style.vibrant;
+    let look = Look {
+        vibrant: style.vibrant,
+        widen: style.anchor.filter(|_| style.match_width),
+        item_width: ITEM_WIDTH,
+        max_height: style.max_height,
+        on_selected: style.on_selected,
+        stale: style.stale,
+        family: style.family,
+    };
     menu_with(open, on_dismiss, options, move |m| {
-        body(m, groups, vibrant, origin)
+        body(m, groups, look, origin)
     })
 }
 
@@ -206,18 +280,41 @@ impl Metrics {
 /// What builds the groups of a menu or a submenu each time it opens, growing from `origin`.
 fn body(
     m: MenuState,
-    groups: Vec<Vec<MenuItem>>,
-    vibrant: bool,
+    groups: impl Fn() -> Vec<Vec<MenuItem>> + 'static,
+    look: Look,
     origin: (f32, f32),
 ) -> impl Fn() -> Div + 'static {
     let fade = follow(move || if m.open() { 1.0f32 } else { 0.0 }, fast_effects());
     let size = follow(move || if m.open() { 1.0f32 } else { 0.8 }, fast_spatial());
-    m.hold_while(move || fade.get() > 0.0);
+    let stale = look.stale;
+    let held = move || fade.get() > 0.0 && !stale.is_some_and(|s| s.get());
+    m.hold_while(held);
+    // The selected items of what is shown, if it opens on what is selected.
+    let choices: Choices = Rc::default();
+    if look.on_selected {
+        // Opened again while it is held, it is not built again, so it lights here what is
+        // selected now.
+        let choices = choices.clone();
+        effect(move || {
+            if m.open() && untrack(held) {
+                light_selected(m, &choices);
+            }
+        });
+    }
     move || {
-        let groups = groups.clone();
+        let groups = groups();
         let count = groups.len();
         let next = Rc::new(Cell::new(0usize));
-        div()
+        choices.borrow_mut().clear();
+        // The anchor has been laid out by the time the menu opens.
+        let look = Look {
+            item_width: look
+                .widen
+                .and_then(|a| a.logical_rect())
+                .map_or(ITEM_WIDTH, |r| (r.width - 8.0).max(ITEM_WIDTH)),
+            ..look.clone()
+        };
+        let mut node = div()
             .flex()
             .flex_col()
             .gap(2.0)
@@ -227,9 +324,43 @@ fn body(
                 groups
                     .into_iter()
                     .enumerate()
-                    .map(|(i, items)| group(m, i, count, items, vibrant, next.clone()))
+                    .map(|(i, items)| {
+                        group(
+                            m,
+                            i,
+                            count,
+                            items,
+                            look.clone(),
+                            next.clone(),
+                            choices.clone(),
+                        )
+                    })
                     .collect::<Vec<_>>(),
-            )
+            );
+        if look.max_height.is_some() {
+            // It gets shorter with the room the platform gives.
+            node = node.min_h(0.0);
+        }
+        light_selected(m, &choices);
+        node
+    }
+}
+
+/// The items a menu that opens on what is selected may open on, by number, with what says
+/// whether each is selected.
+type Choices = Rc<RefCell<Vec<(usize, When)>>>;
+
+/// Lights the first of `choices` that is selected now, if one is.
+fn light_selected(m: MenuState, choices: &Choices) {
+    let selected = untrack(|| {
+        choices
+            .borrow()
+            .iter()
+            .find(|(_, f)| f())
+            .map(|&(at, _)| at)
+    });
+    if let Some(at) = selected {
+        m.light(at);
     }
 }
 
@@ -246,14 +377,18 @@ fn place_corners(i: usize, count: usize, outer: f32, inner: f32) -> Corners {
     }
 }
 
+/// The items of a group, numbered from `next`. Those that can be selected go in `choices`, if
+/// the menu opens on what is selected.
 fn group(
     m: MenuState,
     i: usize,
     count: usize,
     items: Vec<MenuItem>,
-    vibrant: bool,
+    look: Look,
     next: Rc<Cell<usize>>,
+    choices: Choices,
 ) -> Div {
+    let vibrant = look.vibrant;
     let sizes = Metrics::now();
     let (outer, inner) = sizes.group_corners;
     let [a, b, c, d] = if count <= 1 {
@@ -284,11 +419,30 @@ fn group(
                 .map(|(j, item)| {
                     let at = next.get();
                     next.set(at + 1);
+                    if look.on_selected
+                        && item.submenu.is_none()
+                        && let Some(f) = &item.selected
+                    {
+                        choices.borrow_mut().push((at, f.clone()));
+                    }
                     let (outer, inner) = sizes.item_corners;
-                    item_view(m, item, place_corners(j, total, outer, inner), vibrant, at)
+                    let corners = place_corners(j, total, outer, inner);
+                    item_view(m, item, corners, look.clone(), at)
                 })
                 .collect::<Vec<_>>(),
         );
+    if let Some(height) = look.max_height {
+        node = node
+            .max_h(height)
+            .min_h(0.0)
+            .overflow_y_scroll()
+            // Made shorter by the platform, it brings the lit item back into view.
+            .on_resized(move |_, _| {
+                if let Some(lit) = untrack(|| m.lit()) {
+                    m.light(lit);
+                }
+            });
+    }
     let style = node.style_mut();
     style.radius_top_left = Some(a);
     style.radius_top_right = Some(b);
@@ -297,7 +451,10 @@ fn group(
     node
 }
 
-fn item_view(m: MenuState, item: MenuItem, corners: Corners, vibrant: bool, at: usize) -> Div {
+fn item_view(m: MenuState, item: MenuItem, corners: Corners, look: Look, at: usize) -> Div {
+    let vibrant = look.vibrant;
+    // In a group that scrolls, a ring outside of the item would be cut at the group's edges.
+    let ring_inside = look.max_height.is_some();
     let MenuItem {
         label,
         supporting,
@@ -378,7 +535,12 @@ fn item_view(m: MenuState, item: MenuItem, corners: Corners, vibrant: bool, at: 
             });
         }
     });
-    let ink = Ink::new_when(move |_| layer().0, is_off.clone());
+    // No hover under a pointer that rests where the menu opened, as no row is lit there.
+    let ink = Ink::new_gated(
+        move |_| layer().0,
+        is_off.clone(),
+        Rc::new(move || m.pointer_moved()),
+    );
     // The menu has the focus; the item the keys are on shows it.
     let focused = ink.focused;
     effect(move || focused.set(m.is_lit(at) && m.keyed()));
@@ -429,7 +591,7 @@ fn item_view(m: MenuState, item: MenuItem, corners: Corners, vibrant: bool, at: 
                 .items_center()
                 .mx(4.0)
                 .min_h(size.item_height)
-                .max_w(280.0)
+                .max_w(look.item_width)
                 .px(size.item_pad)
                 .py(if supporting.is_some() { 6.0 } else { 0.0 })
                 .select_none()
@@ -447,7 +609,11 @@ fn item_view(m: MenuState, item: MenuItem, corners: Corners, vibrant: bool, at: 
                     s.radius_top_right = Some(b);
                     s.radius_bottom_right = Some(c);
                     s.radius_bottom_left = Some(d);
-                    focus_ring(s, focused.get(), &color_scheme())
+                    if ring_inside {
+                        focus_ring_inside(s, focused.get(), &color_scheme())
+                    } else {
+                        focus_ring(s, focused.get(), &color_scheme())
+                    }
                 })
                 .children(lead)
                 .child(
@@ -455,19 +621,29 @@ fn item_view(m: MenuState, item: MenuItem, corners: Corners, vibrant: bool, at: 
                         .flex()
                         .flex_col()
                         .flex_grow(1.0)
-                        .child(size.label.apply(div().child(text(label))))
-                        .children(
-                            supporting
-                                .map(|line| TextStyle::BODY_MEDIUM.apply(div().child(text(line)))),
-                        ),
+                        .child(
+                            size.label
+                                .apply_family(div().child(text(label)), &look.family),
+                        )
+                        .children(supporting.map(|line| {
+                            TextStyle::BODY_MEDIUM
+                                .apply_family(div().child(text(line)), &look.family)
+                        })),
                 )
-                .children(trailing.map(|line| size.label.apply(div().ml(12.0).child(text(line)))))
+                .children(trailing.map(|line| {
+                    size.label
+                        .apply_family(div().ml(12.0).child(text(line)), &look.family)
+                }))
                 .children(trailing_icon.map(|symbol| sized_icon(symbol, size.icon).ml(8.0))),
         ),
     );
     match submenu {
         Some(groups) if opens => m.submenu(at, node, move |child| {
-            body(child, (*groups).clone(), vibrant, (0.0, 0.0))
+            let look = Look {
+                widen: None,
+                ..look
+            };
+            body(child, move || (*groups).clone(), look, (0.0, 0.0))
         }),
         _ => m.item(at, node, choice),
     }

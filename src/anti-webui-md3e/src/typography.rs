@@ -54,4 +54,13 @@ impl TextStyle {
             .letter_spacing(self.letter_spacing)
             .font_weight(FontWeight(self.weight))
     }
+
+    /// `apply`, in `family` instead of Roboto Flex when there is one.
+    pub(crate) fn apply_family<S: Styled>(self, styled: S, family: &Option<FontFamily>) -> S {
+        let styled = self.apply(styled);
+        match family {
+            Some(family) => styled.font_family(family.clone()),
+            None => styled,
+        }
+    }
 }

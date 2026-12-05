@@ -31,6 +31,7 @@ pub struct ChipStyle {
     on_trailing: Option<Rc<dyn Fn()>>,
     elevated: bool,
     disabled: Option<When>,
+    family: Option<FontFamily>,
 }
 
 impl ChipStyle {
@@ -61,6 +62,13 @@ impl ChipStyle {
     /// Doesn't react and looks that way while `f` returns true.
     pub fn disabled_when(mut self, f: impl Fn() -> bool + 'static) -> Self {
         self.disabled = Some(Rc::new(f));
+        self
+    }
+
+    /// The family of the label, instead of Roboto Flex: monospace for values that line up with
+    /// others, say. Its size and weight stay the chip's.
+    pub fn font_family(mut self, family: impl Into<FontFamily>) -> Self {
+        self.family = Some(family.into());
         self
     }
 }
@@ -136,7 +144,7 @@ fn colors(kind: Kind, elevated: bool, on: bool, off: bool, c: &ColorScheme) -> [
         return [background, faded, faded, faded, outline];
     }
     let background = match (elevated, selects && on) {
-        (_, true) => c.secondary_container,
+        (_, true) => c.selected_container,
         (true, false) => c.surface_container_low,
         (false, false) => none,
     };
@@ -154,9 +162,9 @@ fn colors(kind: Kind, elevated: bool, on: bool, off: bool, c: &ColorScheme) -> [
             c.on_surface_variant,
         ),
         (Kind::Filter, true) => (
-            c.on_secondary_container,
-            c.on_secondary_container,
-            c.on_secondary_container,
+            c.on_selected_container,
+            c.on_selected_container,
+            c.on_selected_container,
         ),
         (Kind::Input, false) => (
             c.on_surface_variant,
@@ -164,9 +172,9 @@ fn colors(kind: Kind, elevated: bool, on: bool, off: bool, c: &ColorScheme) -> [
             c.on_surface_variant,
         ),
         (Kind::Input, true) => (
-            c.on_secondary_container,
-            c.primary,
-            c.on_secondary_container,
+            c.on_selected_container,
+            c.on_selected_container,
+            c.on_selected_container,
         ),
     };
     [background, label, leading, trailing, outline]
@@ -179,6 +187,7 @@ fn build(kind: Kind, label: impl IntoTextSource, style: ChipStyle, selected: Opt
         on_trailing,
         elevated,
         disabled,
+        family,
     } = style;
     let selects = selected.is_some();
     let morphs = matches!(kind, Kind::Filter | Kind::Input);
@@ -265,7 +274,7 @@ fn build(kind: Kind, label: impl IntoTextSource, style: ChipStyle, selected: Opt
         }
         None => chip.pl(leading_pad),
     };
-    let chip = chip.child(TextStyle::LABEL_LARGE.apply(text(label)));
+    let chip = chip.child(TextStyle::LABEL_LARGE.apply_family(text(label), &family));
     match trailing {
         Some(symbol) => {
             let run = on_trailing;

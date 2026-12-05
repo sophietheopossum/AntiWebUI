@@ -405,6 +405,36 @@ fn the_label_uses_the_font_that_comes_with_the_crate() {
     assert_eq!(run.size, 14.0);
 }
 
+/// Once `ensure_ready` has run, text in the components' family shows in the font that comes with
+/// the crate before any component is built. Without it that text takes the system's Roboto Flex,
+/// or what comes after it in the family, and a system's Roboto Flex can be as long as this one.
+#[test]
+fn the_font_can_be_there_before_any_component() {
+    use anti_webui::core::scene::Primitive;
+    use anti_webui_md3e::typography::FONT_FAMILY;
+    let mut ui = start_ui(
+        || {
+            anti_webui_md3e::ensure_ready();
+            div().child(text("Save").font_family(FONT_FAMILY))
+        },
+        (300, 100),
+    );
+    let scene = ui.paint(Instant::now());
+    let run = scene
+        .primitives
+        .iter()
+        .find_map(|p| match p {
+            Primitive::Glyphs(g) => Some(g),
+            _ => None,
+        })
+        .expect("the text");
+    let file: &[u8] = include_bytes!("../fonts/RobotoFlex.ttf");
+    assert!(
+        run.font.data.data() == file,
+        "the file in the crate, byte for byte"
+    );
+}
+
 #[test]
 fn it_shows_on_a_scale_that_is_not_whole() {
     let (w, h) = (300, 100);

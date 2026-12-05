@@ -88,9 +88,9 @@ fn colors(c: &ColorScheme, selected: bool, off: bool) -> (Color, Color, Color) {
         (Color::TRANSPARENT, faded, faded)
     } else if selected {
         (
-            c.secondary_container,
-            c.on_secondary_container,
-            c.on_secondary_container,
+            c.selected_container,
+            c.on_selected_container,
+            c.on_selected_container,
         )
     } else {
         (Color::TRANSPARENT, c.on_surface, c.on_surface_variant)
@@ -185,7 +185,7 @@ pub fn styled_list_item(headline: impl IntoTextSource, style: ListItemStyle) -> 
     let ink = Ink::new_when(
         move |c| {
             if ink_selected() {
-                c.on_secondary_container
+                c.on_selected_container
             } else {
                 c.on_surface
             }

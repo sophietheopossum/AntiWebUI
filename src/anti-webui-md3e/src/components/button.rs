@@ -186,6 +186,7 @@ pub struct ButtonStyle {
     icon: Option<&'static Symbol>,
     trailing_icon: Option<&'static Symbol>,
     joined: Option<Joined>,
+    family: Option<FontFamily>,
 }
 
 /// Where a button is in a row of connected ones.
@@ -226,6 +227,7 @@ impl ButtonStyle {
             icon: None,
             trailing_icon: None,
             joined: None,
+            family: None,
         }
     }
 
@@ -281,6 +283,14 @@ impl ButtonStyle {
     /// faint fill meanwhile, unlike Material's, so that it still shows it is on.
     pub fn disabled_when(mut self, f: impl Fn() -> bool + 'static) -> Self {
         self.disabled = Some(Rc::new(f));
+        self
+    }
+
+    /// The family of the label, instead of Roboto Flex: monospace for values that line up with
+    /// others, say. Its size and weight stay those of the button's size. A group of connected
+    /// buttons gives it to all of them.
+    pub fn font_family(mut self, family: impl Into<FontFamily>) -> Self {
+        self.family = Some(family.into());
         self
     }
 }
@@ -375,6 +385,7 @@ fn build(
         icon,
         trailing_icon,
         joined,
+        family,
     } = style;
     let metrics = size.metrics();
     let full = metrics.height / 2.0;
@@ -425,7 +436,7 @@ fn build(
         Some(symbol) => root.child(icon_of(symbol)),
         None => root,
     };
-    let root = root.child(metrics.text.apply(text(label)));
+    let root = root.child(metrics.text.apply_family(text(label), &family));
     match trailing_icon {
         Some(symbol) => root.child(icon_of(symbol)),
         None => root,

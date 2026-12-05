@@ -33,8 +33,12 @@ thread_local! {
     static READY: Cell<bool> = const { Cell::new(false) };
 }
 
-/// What components need before they are shown. Fonts belong to the thread that uses them.
-fn ensure_ready() {
+/// What components need before they are shown, done on this thread as building the first of them
+/// does: the font that comes with the crate (Roboto Flex, with the `bundled-fonts` feature) is
+/// registered and their shaders are compiled. For a window that shows text in
+/// [`typography::FONT_FAMILY`] before it builds a component. Fonts belong to the thread that uses
+/// them. Calling it again does nothing.
+pub fn ensure_ready() {
     if READY.replace(true) {
         return;
     }

@@ -78,7 +78,7 @@ fn item_state(
             if off() {
                 c.on_surface_variant.with_alpha(0.38)
             } else if on() {
-                c.on_secondary_container
+                c.on_selected_container
             } else {
                 c.on_surface_variant
             }
@@ -146,7 +146,7 @@ fn indicator(state: &ItemState, w: f32, h: f32, from_middle: bool) -> Div {
                     let left = if from_middle { (w - width) / 2.0 } else { 0.0 };
                     s.w(width)
                         .left(left)
-                        .bg(color_scheme().secondary_container)
+                        .bg(color_scheme().selected_container)
                         .opacity(fade.get().clamp(0.0, 1.0))
                 }),
         )
@@ -282,7 +282,7 @@ pub fn short_navigation_bar(
                 let state = item_state(
                     on,
                     item.disabled.clone(),
-                    |c| c.on_secondary_container,
+                    |c| c.on_selected_container,
                     default_spatial(),
                 );
                 start_item(&state, &item)
@@ -336,7 +336,7 @@ fn start_item(state: &ItemState, item: &NavItem) -> Div {
                                 let w = full * grown.get().max(0.0);
                                 s.w(w)
                                     .left((full - w) / 2.0)
-                                    .bg(color_scheme().secondary_container)
+                                    .bg(color_scheme().selected_container)
                                     .opacity(fade.get().clamp(0.0, 1.0))
                             }),
                     )
@@ -440,7 +440,7 @@ fn wide_item(item: NavItem, selected: When, q: Animated<f32>) -> Div {
             match (label_on(), q.get() < 0.5) {
                 (false, _) => c.on_surface_variant,
                 (true, true) => c.secondary,
-                (true, false) => c.on_secondary_container,
+                (true, false) => c.on_selected_container,
             }
         },
         default_effects(),
@@ -480,7 +480,7 @@ fn wide_item(item: NavItem, selected: When, q: Animated<f32>) -> Div {
             s.w(pill_w(t) * grown.get().max(0.0))
                 .h(h)
                 .rounded(h / 2.0)
-                .bg(color_scheme().secondary_container)
+                .bg(color_scheme().selected_container)
                 .opacity(grown.get().clamp(0.0, 1.0))
         });
     let icon = item_icon(&item, ICON, state.selected.clone(), state.icon_color)
@@ -538,18 +538,87 @@ fn wide_item(item: NavItem, selected: When, q: Animated<f32>) -> Div {
     )
 }
 
-/// A destination in a navigation drawer. Keep some room around it, 12 on the sides.
+/// A destination in a navigation drawer. Under [`Density::Compact`](crate::Density::Compact) it
+/// has the compact sizes of [`styled_drawer_item`]. Keep some room around it, 12 on the sides.
 pub fn drawer_item(
     icon: &'static Symbol,
     label: impl IntoTextSource,
     selected: impl Fn() -> bool + 'static,
 ) -> Div {
+    styled_drawer_item(label, selected, DrawerItemStyle::new().icon(icon))
+}
+
+/// How a drawer item looks.
+#[derive(Clone, Copy, Default)]
+pub struct DrawerItemStyle {
+    icon: Option<&'static Symbol>,
+}
+
+impl DrawerItemStyle {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// An icon in front of the label, which fills in while the item is selected.
+    pub fn icon(mut self, symbol: &'static Symbol) -> Self {
+        self.icon = Some(symbol);
+        self
+    }
+}
+
+/// The sizes of a drawer item of a density.
+struct DrawerSizes {
+    height: f32,
+    /// Before the icon or the label, and after the label.
+    start: f32,
+    end: f32,
+    icon: f32,
+    /// Between the icon and the label.
+    gap: f32,
+    label: TextStyle,
+}
+
+impl DrawerSizes {
+    /// Compact is as high as the compact tabs and text fields, with the icon and label of the
+    /// compact tabs.
+    fn now() -> Self {
+        if crate::density::compact() {
+            DrawerSizes {
+                height: 36.0,
+                start: 12.0,
+                end: 16.0,
+                icon: 20.0,
+                gap: 8.0,
+                label: TextStyle::COMPACT_LABEL,
+            }
+        } else {
+            DrawerSizes {
+                height: 56.0,
+                start: 16.0,
+                end: 24.0,
+                icon: 24.0,
+                gap: 12.0,
+                label: TextStyle::LABEL_LARGE,
+            }
+        }
+    }
+}
+
+/// A destination in a navigation drawer, with an icon or without one. Under
+/// [`Density::Compact`](crate::Density::Compact) it is 36 high, with a 20 icon and a 13 label.
+/// Keep some room around it, 12 on the sides.
+pub fn styled_drawer_item(
+    label: impl IntoTextSource,
+    selected: impl Fn() -> bool + 'static,
+    style: DrawerItemStyle,
+) -> Div {
+    let size = DrawerSizes::now();
     let selected: When = Rc::new(selected);
     let on = selected.clone();
     let background = follow(
         move || {
             if on() {
-                color_scheme().secondary_container
+                color_scheme().selected_container
             } else {
                 Color::TRANSPARENT
             }
@@ -561,7 +630,7 @@ pub fn drawer_item(
         move || {
             let c = color_scheme();
             if on() {
-                c.on_secondary_container
+                c.on_selected_container
             } else {
                 c.on_surface_variant
             }
@@ -572,7 +641,7 @@ pub fn drawer_item(
     let ink = Ink::new(
         move |c| {
             if layer_on() {
-                c.on_secondary_container
+                c.on_selected_container
             } else {
                 c.on_surface
             }
@@ -580,30 +649,29 @@ pub fn drawer_item(
         || false,
     );
     let focused = ink.focused;
-    ink.paint(
-        ink.listen(
-            div()
-                .flex()
-                .flex_row()
-                .flex_none()
-                .items_center()
-                .gap(12.0)
-                .min_h(56.0)
-                .pl(16.0)
-                .pr(24.0)
-                .rounded(28.0)
-                .select_none()
-                .focusable()
-                .cursor(CursorIcon::Pointer)
-                .dyn_style(move |s| {
-                    focus_ring(
-                        s.bg(background.get()).text_color(content.get()),
-                        focused.get(),
-                        &color_scheme(),
-                    )
-                })
-                .child(filling_icon(icon, 24.0, Some(selected)))
-                .child(TextStyle::LABEL_LARGE.apply(text(label))),
-        ),
-    )
+    let item = div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap(size.gap)
+        .min_h(size.height)
+        .pl(size.start)
+        .pr(size.end)
+        .rounded(size.height / 2.0)
+        .select_none()
+        .focusable()
+        .cursor(CursorIcon::Pointer)
+        .dyn_style(move |s| {
+            focus_ring(
+                s.bg(background.get()).text_color(content.get()),
+                focused.get(),
+                &color_scheme(),
+            )
+        });
+    let item = match style.icon {
+        Some(icon) => item.child(filling_icon(icon, size.icon, Some(selected))),
+        None => item,
+    };
+    ink.paint(ink.listen(item.child(size.label.apply(text(label)))))
 }

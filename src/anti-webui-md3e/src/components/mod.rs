@@ -71,8 +71,8 @@ pub use loading::loading_indicator;
 pub use menu::{MenuItem, MenuStyle, menu, menu_item, styled_menu};
 pub use modal::{AlertDialog, alert_dialog, bottom_sheet, dialog, navigation_drawer, side_sheet};
 pub use navigation::{
-    NavItem, drawer_item, nav_icon, nav_item, navigation_bar, navigation_rail,
-    short_navigation_bar, wide_navigation_rail,
+    DrawerItemStyle, NavItem, drawer_item, nav_icon, nav_item, navigation_bar, navigation_rail,
+    short_navigation_bar, styled_drawer_item, wide_navigation_rail,
 };
 pub use progress::{
     circular_progress, circular_wavy_progress, indeterminate_circular_progress,
@@ -89,7 +89,9 @@ pub use split_button::{SplitButtonStyle, split_button};
 pub use surface::Ink;
 pub use switch::{SwitchStyle, styled_switch, switch};
 pub use tabs::{Tab, TabsStyle, icon_tab, styled_tabs, tab, tabs};
-pub use text_field::{TextFieldStyle, dropdown_field, outlined_text_field, text_field};
+pub use text_field::{
+    TextFieldStyle, dropdown_field, outlined_text_field, text_field, typed_dropdown_field,
+};
 pub use time_picker::{TimePickerStyle, time_picker, time_picker_dialog};
 pub use toolbar::{ToolbarStyle, floating_toolbar, floating_toolbar_with_fab};
 pub use tooltip::{RichTooltip, rich_tooltip, tooltip};

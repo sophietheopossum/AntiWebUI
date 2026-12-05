@@ -1294,3 +1294,35 @@ fn pressing_a_button_of_a_group_again_on_its_way_back_does_not_jump() {
         "the same as the first time"
     );
 }
+
+/// The lengths of the font files the runs of a view are drawn from: the labels, when there are no
+/// icons.
+fn label_fonts(view: impl FnOnce() -> Div + 'static) -> Vec<usize> {
+    fn runs(scene: &Scene, out: &mut Vec<usize>) {
+        for p in &scene.primitives {
+            match p {
+                Primitive::Glyphs(g) => out.push(g.font.data.data().len()),
+                Primitive::Layer(l) => runs(&l.content, out),
+                _ => {}
+            }
+        }
+    }
+    let mut ui = start_ui(view);
+    let mut fonts = Vec::new();
+    runs(&settle(&mut ui), &mut fonts);
+    fonts
+}
+
+/// The family of a group's style goes to every button in it. Without one they are in the Roboto
+/// Flex that comes with the crate.
+#[test]
+fn the_labels_of_a_group_can_be_in_another_family() {
+    let roboto = include_bytes!("../fonts/RobotoFlex.ttf").len();
+    let group = |style: ButtonStyle| {
+        move || connected_button_group(["flat", "auto"], style, |i| i == 0, |_| {})
+    };
+    assert_eq!(label_fonts(group(ButtonStyle::tonal())), [roboto; 2]);
+    let mono = label_fonts(group(ButtonStyle::tonal().font_family("monospace")));
+    assert_eq!(mono.len(), 2);
+    assert!(mono.iter().all(|&f| f != roboto), "{mono:?}");
+}

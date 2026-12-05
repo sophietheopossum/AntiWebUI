@@ -6,11 +6,11 @@ use anti_webui::core::event::NamedKey;
 use anti_webui::prelude::*;
 use anti_webui_md3e::components::{
     CheckState, CheckboxStyle, ChipStyle, RadioStyle, SliderStyle, SwitchStyle, assist_chip,
-    checkbox, filter_chip, input_chip, radio_button, range_slider, slider, styled_assist_chip,
-    styled_checkbox, styled_radio_button, styled_slider, styled_switch, suggestion_chip, switch,
-    tri_state_checkbox,
+    checkbox, filter_chip, input_chip, radio_button, range_slider, selectable_input_chip, slider,
+    styled_assist_chip, styled_checkbox, styled_filter_chip, styled_radio_button, styled_slider,
+    styled_switch, suggestion_chip, switch, tri_state_checkbox,
 };
-use anti_webui_md3e::icons;
+use anti_webui_md3e::{ColorScheme, icons, set_color_scheme};
 use common::*;
 
 fn handle(scene: &anti_webui::core::scene::Scene, color: Color) -> (i32, i32) {
@@ -310,7 +310,7 @@ fn a_filter_chip_grows_a_check_while_selected() {
     on.set(true);
     let scene = settle(&mut ui);
     assert_eq!(place.rect().unwrap().width - before, 14);
-    let chip = colored(&scene, C.secondary_container)
+    let chip = colored(&scene, C.selected_container)
         .pop()
         .expect("selected");
     assert_eq!(chip.radii, [16.0; 4], "selected it is a pill");
@@ -320,6 +320,62 @@ fn a_filter_chip_grows_a_check_while_selected() {
     let outlined = boxes(&scene).pop().expect("the chip");
     assert_eq!(outlined.radii, [12.0; 4]);
     assert_eq!(outlined.border_color, C.outline_variant.snapped());
+}
+
+#[test]
+fn a_chosen_chip_and_its_ring_have_the_colors_for_them() {
+    set_color_scheme(OWN_SELECTION);
+    let c = OWN_SELECTION;
+    let mut ui = start_ui(|| {
+        div()
+            .flex()
+            .child(filter_chip("Word", signal(true)))
+            .child(selectable_input_chip(
+                "Name",
+                signal(true),
+                ChipStyle::new()
+                    .icon(icons::STAR)
+                    .trailing(icons::CLOSE, || {}),
+            ))
+    });
+    let scene = settle(&mut ui);
+    assert_eq!(colored(&scene, c.selected_container).len(), 2, "the fills");
+    assert!(colored(&scene, c.secondary_container).is_empty());
+    let runs = all_glyphs(&scene);
+    assert_eq!(
+        runs.len(),
+        5,
+        "the filter chip's check and label, and the input chip's icons and label"
+    );
+    for run in &runs {
+        assert_eq!(run.color, c.on_selected_container.snapped());
+    }
+    key(&mut ui, NamedKey::Tab);
+    let scene = settle(&mut ui);
+    let ring = |color: Color| {
+        all_boxes(&scene)
+            .iter()
+            .any(|q| q.border_color == color.snapped() && q.border_widths[0] > 0)
+    };
+    assert!(ring(c.focus_indicator), "the ring");
+    assert!(!ring(c.secondary));
+    set_color_scheme(ColorScheme::light());
+}
+
+#[test]
+fn the_label_of_a_chip_can_be_in_another_family() {
+    let fonts = |style: ChipStyle| {
+        let mut ui = start_ui(move || {
+            div()
+                .flex()
+                .child(styled_filter_chip("Word", signal(false), style))
+        });
+        fonts_of(&settle(&mut ui), 4)
+    };
+    assert_eq!(fonts(ChipStyle::new()), [ROBOTO_FLEX]);
+    let mono = fonts(ChipStyle::new().font_family("monospace"));
+    assert_eq!(mono.len(), 1, "the label");
+    assert_ne!(mono[0], ROBOTO_FLEX);
 }
 
 #[test]

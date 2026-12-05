@@ -274,6 +274,16 @@ impl Ink {
         color: impl Fn(&ColorScheme) -> Color + 'static,
         disabled: When,
     ) -> Self {
+        Self::new_gated(color, disabled, Rc::new(|| true))
+    }
+
+    /// Like `new_when`, with the hover layer shown only while `hover` returns true as well: for
+    /// the items of a menu, which show none under a pointer that has not moved since it opened.
+    pub(super) fn new_gated(
+        color: impl Fn(&ColorScheme) -> Color + 'static,
+        disabled: When,
+        hover: When,
+    ) -> Self {
         crate::ensure_ready();
         let state = animated(0.0f32);
         let hovered = signal(false);
@@ -287,7 +297,7 @@ impl Ink {
                 0.0
             } else if focused.get() {
                 FOCUS
-            } else if hovered.get() {
+            } else if hovered.get() && hover() {
                 HOVER
             } else {
                 0.0
@@ -422,13 +432,26 @@ pub(super) fn halo(ink: &Ink, diameter: f32) -> Div {
     )
 }
 
+/// How wide [`focus_ring`] draws the ring.
+const RING_WIDTH: f32 = 3.0;
+
 /// What is around a component that isn't disabled and has the focus from the keyboard: to be used
 /// from its style.
 pub(super) fn focus_ring(s: Style, focused: bool, c: &ColorScheme) -> Style {
     if focused {
-        s.outline(3.0)
+        s.outline(RING_WIDTH)
             .outline_offset(2.0)
-            .outline_color(c.secondary)
+            .outline_color(c.focus_indicator)
+    } else {
+        s
+    }
+}
+
+/// Like [`focus_ring`], but drawn on the inside of the component, for one whose edges are clipped,
+/// such as an item in a menu that scrolls.
+pub(super) fn focus_ring_inside(s: Style, focused: bool, c: &ColorScheme) -> Style {
+    if focused {
+        focus_ring(s, true, c).outline_offset(-RING_WIDTH)
     } else {
         s
     }

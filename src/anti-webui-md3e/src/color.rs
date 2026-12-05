@@ -42,6 +42,14 @@ pub struct ColorScheme {
     pub surface_container_highest: Color,
     pub outline: Color,
     pub outline_variant: Color,
+    /// What fills a chosen item: a selected chip or list item, and the indicator of a navigation
+    /// bar, rail or drawer. Material fills them with `secondary_container`, and so do
+    /// [`light`](Self::light), [`dark`](Self::dark) and the schemes from a seed.
+    pub selected_container: Color,
+    /// What is drawn on `selected_container`: `on_secondary_container` in those schemes.
+    pub on_selected_container: Color,
+    /// The ring around what has the focus from the keyboard: `secondary` in those schemes.
+    pub focus_indicator: Color,
 }
 
 impl ColorScheme {
@@ -80,6 +88,9 @@ impl ColorScheme {
             surface_container_highest: rgb(0xe6e0e9),
             outline: rgb(0x79747e),
             outline_variant: rgb(0xcac4d0),
+            selected_container: rgb(0xe8def8),
+            on_selected_container: rgb(0x1d192b),
+            focus_indicator: rgb(0x625b71),
         }
     }
 
@@ -118,6 +129,9 @@ impl ColorScheme {
             surface_container_highest: rgb(0x36343b),
             outline: rgb(0x938f99),
             outline_variant: rgb(0x49454f),
+            selected_container: rgb(0x4a4458),
+            on_selected_container: rgb(0xe8def8),
+            focus_indicator: rgb(0xccc2dc),
         }
     }
 }
@@ -208,6 +222,9 @@ impl ColorScheme {
             ),
             outline: m(self.outline, other.outline),
             outline_variant: m(self.outline_variant, other.outline_variant),
+            selected_container: m(self.selected_container, other.selected_container),
+            on_selected_container: m(self.on_selected_container, other.on_selected_container),
+            focus_indicator: m(self.focus_indicator, other.focus_indicator),
         }
     }
 }

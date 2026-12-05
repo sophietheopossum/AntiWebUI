@@ -126,6 +126,7 @@ set_density(Density::Compact);   // 最初のビューを作る前に一度
 | スライダー | 箱 48、トラック 16、つまみ 44、隙間 6、点 4、値の吹き出し 24 | 箱 28、トラック 6、つまみ 24、隙間 4、点 2、吹き出し 20 |
 | スイッチ | 52×32、箱 48、枠 2、つまみ 16/24/28、ハロー 40 | 40×24、箱 28、枠 1.5、つまみ 12/16/20、ハロー 32 |
 | フローティングツールバー | 高さ 64、内側 8、丸 | 高さ 44、内側 6、丸。FAB は Standard のまま |
+| ドロワーの項目 | 高さ 56、丸、左 16・右 24、アイコン 24、アイコンと文字の間 12、文字 14 | 高さ 36、丸、左 12・右 16、アイコン 20、間 8、文字 13（`TextStyle::COMPACT_LABEL`） |
 
 スライダーは `SliderStyle::new()` の既定値が密度で変わるだけで、`track` や `handle_height` で上書きできる。ほかの部品（チェックボックス、チップ、リストなど）はまだ Standard の寸法のまま。
 
@@ -210,8 +211,8 @@ Compose には XS〜XL のサイズトークンがない（`SliderTokens.kt` だ
 |---|---|---|---|---|
 | assist | outlineVariant | なし | onSurface | primary |
 | suggestion | outlineVariant | なし | onSurfaceVariant | primary |
-| filter | outlineVariant | secondaryContainer | onSurfaceVariant → onSecondaryContainer | onSurfaceVariant → onSecondaryContainer |
-| input | outlineVariant | secondaryContainer | onSurfaceVariant → onSecondaryContainer | onSurfaceVariant → primary |
+| filter | outlineVariant | selectedContainer | onSurfaceVariant → onSelectedContainer | onSurfaceVariant → onSelectedContainer |
+| input | outlineVariant | selectedContainer | onSurfaceVariant → onSelectedContainer | onSurfaceVariant → onSelectedContainer |
 
 高さ 32、アイコン 18。`elevated()` は枠線なし、surfaceContainerLow、影は Level 1（ホバーで Level 2）。
 
@@ -342,6 +343,8 @@ bars.show(Snackbar::new("保存しました").action("元に戻す", || undo()).
 
 `side_sheet` は Compose にない。ドロワーを左右反転し、幅の上限を 400 にした。
 
+`drawer_item(icon, label, selected)` の項目はアイコンが要る。`styled_drawer_item(label, selected, DrawerItemStyle)` はアイコンなしでも作れ、文字が左の余白のすぐ後から始まる（アイコンは `DrawerItemStyle::new().icon(..)` で付ける）。`drawer_item` はこれにアイコンを渡すだけ。Standard では前と同じものを作り、Compact では上の表の寸法（高さ 36、アイコン 20、文字 13）になる。
+
 ### カルーセル
 
 `multi_browse_keylines` は Compose の式で、与えられた幅と希望の大きさから、大・中・小の場所を決める。項目は常に大の幅で作り、場所の幅で切り抜いて見せる。Compose の `maskClip` と同じく、切り抜きの中央に項目の中央を合わせる（パララックス）。
@@ -426,7 +429,9 @@ top_app_bar_over(
 
 outlined の枠線は `outline_field.wgsl` で描き、ラベルの幅 × 進み具合に合わせて切れ目を開ける。ラベルの文字の大きさはアニメーションの間、毎フレーム組み直す（Compose と同じ）。
 
-`dropdown_field` は読み取り専用のフィールドとメニューの組み合わせ。
+`dropdown_field` は読み取り専用のフィールドとメニューの組み合わせ。フィールドに収まらない値は、フィールドでは「…」で終わり（`text_ellipsis`、[04](04-text.md)）、メニューには全部出る。`typed_dropdown_field` も同じ。
+
+`typed_dropdown_field(value, options, fallback, style, outlined)` は任意の比較できる型の値を持つドロップダウン。`options` は値と表示の組を返す関数で、読んだものが変わると読み直す（開いていたメニューはすぐ閉じる）。フィールドは値と等しい最初の選択肢の表示を出し、なければ `fallback(&value)` を出す。メニューはその選択肢に印を付け、そこを照らして開き、高さ 280 を超えるとスクロールする（`TextFieldStyle::menu_max_height` で変えられる。`dropdown_field` もこれに従う）。主ボタンで押したときのほか、下キー・Enter・Space でも開く（押し続けたキーでは一度だけ）。キーで開いたときは、どう閉じてもフォーカスはフィールドに戻る。選択肢がないときと無効のときは開かない。開いている間フィールドはフォーカスのある色で描く。選んだ値は、今の値と同じでも `value` に設定する。
 
 **Compose との違い。** 文字が入る前の高さの補間（`EmphasizedAccelerate` を掛ける式）は入れていない。ラベルを枠の外に置く `Above` はない。
 
@@ -445,9 +450,13 @@ Expressive のグループの形にする。普通のメニューは 1 グルー
 
 上下キーで項目を移動する。
 
+`MenuStyle::max_height(h)` を付けると、各グループは高さ `h` までになり、中がスクロールする。キーの項目の枠は項目の内側に描く（グループの端で切れないように）。キーで照らした項目は見える所へ動かす。プラットフォームが画面に合わせて短くしたときも、グループが縮んで照らした項目を見せる。`MenuStyle::open_on_selected()` は最初の選択された項目を照らして開き、キーはそこから進む。フェードアウト中に開き直したときも、そのとき選択されている項目を照らす。`match_anchor_width()` で `anchor` が 288 より広いと、項目もメニューの幅いっぱいになる（それ以下では今までどおり最大 280）。
+
+開いたときから、またはキーで照らす項目を動かしたときから動いていないポインター（キーで開いたメニューが下に出たもの、キーでスクロールして下に来た項目）は、項目にホバーの層を出さない。動いたら出す（`MenuState::pointer_moved`、[33](33-customization.md)）。キーで動かすと、ポインターの下の項目のホバーの層も、ポインターが動くまで消える。
+
 `MenuItem::submenu(groups)` の項目は、押したとき・ポインターが止まったとき・右キーで、横に同じ形のメニューを開く（左キーで戻る）。開いている間はその項目を選択の色と形にし、後ろに矢印を置く。
 
-**Compose との違い。** ホバーのあとにグループの角が小さくなる動き（`inactiveShape`）はない。拡大の原点は置く方向で決める。外をクリックしてコンポジタやコアが閉じたときは、作り直せるようすぐ消す（`exit` は見えない）。
+**Compose との違い。** ホバーのあとにグループの角が小さくなる動き（`inactiveShape`）はない。拡大の原点は置く方向で決める。外をクリックしてコンポジタやコアが閉じたときは、作り直せるようすぐ消す（`exit` は見えない）。それ以外で閉じてフェードアウト中に開き直したメニューは作り直さず、フォーカスを取り、キーで動かすまで項目に枠を出さない（作り直したときと同じ）。
 
 ### FAB メニュー
 
@@ -503,7 +512,10 @@ fab_menu(icons::ADD, move || open.get(), move || open.update(|o| *o = !*o), item
 ## 配色と文字
 
 - `ColorScheme` に `error_container`、`on_error_container`、`surface_dim`、`surface_bright`、`surface_variant`、`inverse_primary`、`scrim` を足した。フィールドを全部書いて作るコードは直す必要がある。
+- Material にない役割 `selected_container`、`on_selected_container`、`focus_indicator` を足した。選択したチップとリストの項目、ナビゲーションバー・レール・ドロワーの目印を `selected_container` で塗り、その上の文字とアイコンを `on_selected_container` で（チップ、リスト、ドロワーでは状態レイヤーも）、キーボードのフォーカスの枠を `focus_indicator` で描く。目印の外にあるバーとレールのラベルは `secondary` のまま。`light()`、`dark()` と種の色から作る配色では、それぞれ `secondary_container`、`on_secondary_container`、`secondary` と同じ値になる。トーナルボタン、スライダーと進捗のトラックは `secondary_container` のままなので、選んだものだけを別の色で塗る配色が書ける。**Compose との違い。** 選択した入力チップの先頭アイコンは primary ではなく `on_selected_container`（`selected_container` を primary と同じ色にした配色でも見えるように）。
 - `TextStyle` を型スケールの 15 種類すべてにした。値の確認で、`TITLE_MEDIUM` の字間を 0.15 から 0.2 に直した（現在のトークンの値）。Medium サイズのボタンのラベルも変わる。
+- `ButtonStyle`、`ChipStyle`、`TextFieldStyle`、`MenuStyle` に `font_family` を足した。ラベルの書体だけを Roboto Flex から替える（並ぶ値を等幅で揃えるときなど）。大きさと太さは部品のまま。接したボタン群では全部のボタンに、テキストフィールドでは入力した文字と前後の文字に効き、ドロップダウンではメニューの項目にも渡る。テキストフィールドの上のラベルは Roboto Flex のまま。
+- `ensure_ready()` を公開した。最初の部品を作るときと同じく、同梱の Roboto Flex（`bundled-fonts`）をそのスレッドに登録し、シェーダーを用意する。部品を作る前に `typography::FONT_FAMILY` の文字を出す画面のため。二度目からは何もしない。
 
 ## ショーケース
 

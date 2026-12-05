@@ -167,6 +167,9 @@ impl DynamicScheme {
             surface_container_highest: c(SurfaceContainerHighest),
             outline: c(Outline),
             outline_variant: c(OutlineVariant),
+            selected_container: c(SecondaryContainer),
+            on_selected_container: c(OnSecondaryContainer),
+            focus_indicator: c(Secondary),
         }
     }
 
