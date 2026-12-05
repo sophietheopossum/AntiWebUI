@@ -203,3 +203,4 @@ texel = (content.x mod 幅, content.y mod 高さ)
 
 - `ANTIWEBUI_DUMP_FRAME=out.png` を指定すると、表示したフレームと同じ Scene をオフスクリーンで描画して PNG に書き出す（画面キャプチャ無しで実バッファの内容を確認できる）。
 - `anti_webui_app::headless::{render_png, render_driven_rgba}` で、合成イベントを流した後の状態をスナップショットにできる。
+- `anti_webui_app::headless::render_with_popups_rgba` は、`drive` の後に開いているポップアップ（メニューなど）も重ねて描く。置き場所の指定どおりアンカーの横に、求めた大きさで置き、1 秒分のフレームを進めてから描く。画面に収まらないポップアップを動かしたり縮めたりはしないので、収まる大きさの画像で使う。
