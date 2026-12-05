@@ -151,6 +151,7 @@ GPU の時間、実ウィンドウでの CPU と消費電力、Chrome との比�
 | `scrollbar_color` | 固定だった色を継承するスタイルに |
 | `Length::Device` | 物理ピクセルをそのまま指定する |
 | `window_scale()` | 窓の拡大率。読むと追跡する |
+| `pointer_position()` | 窓の上で最後に見たポインタの位置（物理ピクセル。外にあれば None）。読んでも追跡しない |
 
 ## MD3E との関係
 

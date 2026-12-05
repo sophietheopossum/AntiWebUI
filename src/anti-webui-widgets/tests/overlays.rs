@@ -445,3 +445,309 @@ fn a_context_menu_opens_where_it_is_pressed() {
     key(&mut ui, NamedKey::Escape);
     assert!(!has_text("First"));
 }
+
+#[test]
+fn a_menu_can_light_a_row_as_it_opens_and_the_keys_go_on_from_there() {
+    let log: Rc<Cell<&'static str>> = Rc::default();
+    let say = |what: &'static str| {
+        let log = log.clone();
+        move || log.set(what)
+    };
+    let (one, two, three) = (say("one"), say("two"), say("three"));
+    let open = signal(false);
+    let mut ui = start(move || {
+        column_of(div().child(menu_with(
+            move || open.get(),
+            move || open.set(false),
+            MenuOptions::new(),
+            move |m: MenuState| {
+                move || {
+                    let rows = div()
+                        .flex()
+                        .flex_col()
+                        .child(m.item(0, div().child(text("One")), MenuChoice::new(one.clone())))
+                        .child(m.item(1, div().child(text("Two")), MenuChoice::new(two.clone())))
+                        .child(m.item(
+                            2,
+                            div().child(text("Three")),
+                            MenuChoice::new(three.clone()),
+                        ));
+                    m.light(1);
+                    rows
+                }
+            },
+        )))
+    });
+    open.set(true);
+    let shown = popups_shown(&mut ui);
+    assert_eq!(shown.len(), 1);
+    place(&mut ui, &shown[0]);
+    key(&mut ui, NamedKey::ArrowDown);
+    key(&mut ui, NamedKey::Enter);
+    assert_eq!(log.get(), "three");
+}
+
+#[test]
+fn a_menu_its_look_holds_takes_the_keys_again_and_shows_their_row_only_once_one_moves() {
+    let open = signal(false);
+    let held = signal(false);
+    let seen: Rc<Cell<Option<MenuState>>> = Rc::default();
+    let kept = seen.clone();
+    let mut ui = start(move || {
+        column_of(div().child(menu_with(
+            move || open.get(),
+            move || open.set(false),
+            MenuOptions::new(),
+            move |m: MenuState| {
+                m.hold_while(move || held.get());
+                kept.set(Some(m));
+                move || {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(m.item(0, div().child(text("One")), MenuChoice::default()))
+                        .child(m.item(1, div().child(text("Two")), MenuChoice::default()))
+                }
+            },
+        )))
+    });
+    open.set(true);
+    let shown = popups_shown(&mut ui);
+    assert_eq!(shown.len(), 1);
+    place(&mut ui, &shown[0]);
+    key(&mut ui, NamedKey::ArrowDown);
+    let m = seen.get().expect("the menu was set up");
+    assert!(m.keyed());
+    // Closed while its look holds it there, then opened again: it is not built again.
+    held.set(true);
+    open.set(false);
+    ui.update();
+    open.set(true);
+    ui.update();
+    assert!(popups_shown(&mut ui).is_empty(), "not built again");
+    assert!(!m.keyed(), "no row shows the focus");
+    assert_eq!(m.lit(), Some(0));
+    // The keys reach it.
+    key(&mut ui, NamedKey::ArrowDown);
+    assert!(m.keyed());
+    assert_eq!(m.lit(), Some(1));
+}
+
+/// A menu of three rows that lights the second as it opens, as one that opens on what is chosen
+/// does. `open` opens it without the pointer, as the keys would; what a row does goes to `log`,
+/// and `seen` gets the state of the menu.
+fn second_row_menu(
+    open: Signal<bool>,
+    log: Rc<Cell<&'static str>>,
+    seen: Rc<Cell<Option<MenuState>>>,
+) -> Ui {
+    let say = |what: &'static str| {
+        let log = log.clone();
+        move || log.set(what)
+    };
+    let (one, two, three) = (say("one"), say("two"), say("three"));
+    start(move || {
+        column_of(div().child(menu_with(
+            move || open.get(),
+            move || open.set(false),
+            MenuOptions::new(),
+            move |m: MenuState| {
+                seen.set(Some(m));
+                move || {
+                    let rows = div()
+                        .flex()
+                        .flex_col()
+                        .child(m.item(0, div().child(text("One")), MenuChoice::new(one.clone())))
+                        .child(m.item(1, div().child(text("Two")), MenuChoice::new(two.clone())))
+                        .child(m.item(
+                            2,
+                            div().child(text("Three")),
+                            MenuChoice::new(three.clone()),
+                        ));
+                    m.light(1);
+                    rows
+                }
+            },
+        )))
+    })
+}
+
+/// Opens it and plays the platform: it is placed, the pointer is hit-tested again where it is,
+/// and the platform says the pointer came in where it already was.
+fn open_under(ui: &mut Ui, open: Signal<bool>, at: Option<(f32, f32)>) {
+    open.set(true);
+    let shown = popups_shown(ui);
+    assert_eq!(shown.len(), 1);
+    place(ui, &shown[0]);
+    let _ = ui.paint_frame(Instant::now());
+    ui.update();
+    if let Some((x, y)) = at {
+        pointer_at(ui, x, y);
+    }
+}
+
+/// Where "Three" is when the menu is open, with the menu closed again and the pointer resting
+/// there, over nothing.
+fn rest_on_three(ui: &mut Ui, open: Signal<bool>) -> (f32, f32) {
+    open_under(ui, open, None);
+    let at = middle_of("Three");
+    open.set(false);
+    ui.update();
+    assert!(!has_text("Three"));
+    pointer_at(ui, at.0, at.1);
+    at
+}
+
+#[test]
+fn a_menu_the_keys_open_under_a_resting_pointer_keeps_the_keys_row() {
+    let (open, log, seen) = (signal(false), Rc::default(), Rc::default());
+    let mut ui = second_row_menu(open, Rc::clone(&log), Rc::clone(&seen));
+    let at = rest_on_three(&mut ui, open);
+    open_under(&mut ui, open, Some(at));
+    let m: MenuState = seen.get().expect("the menu was set up");
+    assert_eq!(m.lit(), Some(1), "the row it opened on");
+    assert!(!m.pointer_moved());
+    key(&mut ui, NamedKey::Enter);
+    assert_eq!(log.get(), "two");
+}
+
+#[test]
+fn the_first_move_of_a_resting_pointer_lights_its_row() {
+    let (open, log, seen) = (signal(false), Rc::default(), Rc::default());
+    let mut ui = second_row_menu(open, Rc::clone(&log), Rc::clone(&seen));
+    let (x, y) = rest_on_three(&mut ui, open);
+    open_under(&mut ui, open, Some((x, y)));
+    let m: MenuState = seen.get().expect("the menu was set up");
+    // Less than a pixel is where it was, to within the platform's rounding.
+    pointer_at(&mut ui, x + 0.5, y);
+    assert_eq!(m.lit(), Some(1));
+    // A move within the row it rests on: no row is entered, and it lights.
+    pointer_at(&mut ui, x + 2.0, y);
+    assert!(m.pointer_moved());
+    assert_eq!(m.lit(), Some(2));
+    key(&mut ui, NamedKey::Enter);
+    assert_eq!(log.get(), "three");
+}
+
+#[test]
+fn a_click_on_a_row_under_a_resting_pointer_picks_it() {
+    let (open, log, seen) = (signal(false), Rc::default(), Rc::default());
+    let mut ui = second_row_menu(open, Rc::clone(&log), Rc::clone(&seen));
+    let (x, y) = rest_on_three(&mut ui, open);
+    open_under(&mut ui, open, Some((x, y)));
+    pointer(&mut ui, x, y, true);
+    pointer(&mut ui, x, y, false);
+    assert_eq!(log.get(), "three");
+}
+
+#[test]
+fn a_menu_opened_with_the_pointer_out_of_the_window_lights_the_first_row_it_moves_to() {
+    let (open, log, seen) = (signal(false), Rc::default(), Rc::default());
+    let mut ui = second_row_menu(open, Rc::clone(&log), Rc::clone(&seen));
+    let (x, y) = rest_on_three(&mut ui, open);
+    ui.handle_event(anti_webui_core::event::WindowEvent::PointerLeft);
+    ui.update();
+    open_under(&mut ui, open, Some((x, y)));
+    let m: MenuState = seen.get().expect("the menu was set up");
+    assert!(m.pointer_moved());
+    assert_eq!(m.lit(), Some(2));
+    key(&mut ui, NamedKey::Enter);
+    assert_eq!(log.get(), "three");
+}
+
+#[test]
+fn a_menu_opened_with_the_pointer_lights_the_row_it_moves_to_at_once() {
+    let log: Rc<Cell<&'static str>> = Rc::default();
+    let mut ui = open_menu(log.clone());
+    let (x, y) = middle_of("Third");
+    pointer_at(&mut ui, x, y);
+    key(&mut ui, NamedKey::Enter);
+    assert_eq!(log.get(), "third");
+}
+
+#[test]
+fn a_resting_pointer_opens_no_submenu() {
+    let log: Rc<Cell<&'static str>> = Rc::default();
+    let open = signal(false);
+    let mut ui = start(move || {
+        column_of(div().child(menu(
+            move || open.get(),
+            move || open.set(false),
+            entries(log),
+        )))
+    });
+    open_under(&mut ui, open, None);
+    let (x, y) = middle_of("More");
+    open.set(false);
+    ui.update();
+    assert!(!has_text("More"));
+    pointer_at(&mut ui, x, y);
+    open_under(&mut ui, open, Some((x, y)));
+    wait(&mut ui, 300);
+    assert!(
+        !has_text("Inner one"),
+        "not for a pointer that has not moved"
+    );
+    pointer_at(&mut ui, x + 2.0, y);
+    wait(&mut ui, 300);
+    assert!(has_text("Inner one"), "once it moves");
+}
+
+#[test]
+fn rows_the_keys_scroll_under_a_resting_pointer_do_not_take_the_keys() {
+    let log: Rc<Cell<usize>> = Rc::new(Cell::new(usize::MAX));
+    let open = signal(false);
+    let seen: Rc<Cell<Option<MenuState>>> = Rc::default();
+    let kept = seen.clone();
+    let chosen = log.clone();
+    let mut ui = start(move || {
+        column_of(div().child(menu_with(
+            move || open.get(),
+            move || open.set(false),
+            MenuOptions::new(),
+            move |m: MenuState| {
+                kept.set(Some(m));
+                move || {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .max_h(100.0)
+                        .overflow_y_scroll()
+                        .children((0..20).map(|i| {
+                            let chosen = chosen.clone();
+                            // The row the keys are on moves its text in, so each key lays the
+                            // rows out again, and the core hit-tests the pointer where it rests
+                            // (as any layout while the menu is open does: rows that come in, a
+                            // window that changes size).
+                            let row = div()
+                                .flex_none()
+                                .h(20.0)
+                                .dyn_style(move |s| {
+                                    if m.is_lit(i) && m.keyed() {
+                                        s.pl(4.0_f32)
+                                    } else {
+                                        s
+                                    }
+                                })
+                                .child(text(format!("Row {i}")));
+                            m.item(i, row, MenuChoice::new(move || chosen.set(i)))
+                        }))
+                }
+            },
+        )))
+    });
+    open_under(&mut ui, open, None);
+    let m: MenuState = seen.get().expect("the menu was set up");
+    let (x, y) = middle_of("Row 1");
+    pointer_at(&mut ui, x, y);
+    assert_eq!(m.lit(), Some(1), "the pointer moved to it");
+    // Five rows show: the keys scroll the rows under the pointer, which stays where it is.
+    for _ in 0..9 {
+        key(&mut ui, NamedKey::ArrowDown);
+        let _ = ui.paint_frame(Instant::now());
+        ui.update();
+    }
+    assert_eq!(m.lit(), Some(10), "on from the keys");
+    key(&mut ui, NamedKey::Enter);
+    assert_eq!(log.get(), 10);
+}

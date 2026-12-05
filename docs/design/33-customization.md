@@ -114,7 +114,7 @@ checkbox(Binding::new(move || all_on(), move |v| set_all(v)), "すべて")
 | ダイアログ | `dialog`、`alert_dialog`、`styled_dialog`、`modal_with` | `open()`、`dismiss()`、`scrim(el)`、`surface(el)`、`hold_while(f)` | `scrim`、`surface` |
 | トグルボタン | `toggle_button`、`toggle_with` | `on()`、操作の 4 つ（スイッチと同じ `ToggleState`） | — |
 | ラジオのグループ | `radio_group`、`radio_group_with` | `selected()`、`is_selected(i)`、`focus_visible()`、`item(i, el)` | — |
-| メニュー | `menu`、`styled_menu`、`menu_with`（`dropdown_button`、`context_menu`） | `open()`、`lit()`、`is_lit(i)`、`keyed()`、`is_open(i)`、`item(i, el, MenuChoice)`、`submenu(i, el, setup)`、`hold_while(f)`、`close()`、`close_all()` | `surface`、`row` |
+| メニュー | `menu`、`styled_menu`、`menu_with`（`dropdown_button`、`context_menu`） | `open()`、`lit()`、`is_lit(i)`、`keyed()`、`pointer_moved()`、`is_open(i)`、`item(i, el, MenuChoice)`、`submenu(i, el, setup)`、`hold_while(f)`、`close()`、`close_all()` | `surface`、`row` |
 | トーストとスナックバー | `toast`、`toast_host`、`toast_host_with`、`MessageQueue` | `push`、`close`、`close_first`、`list()`、`timed(id, lasts, el)` | — |
 | プルダウン | `select`、`select_with` | `value()`、`selected()`、`is_open()`、`is_lit(i)`、`option(i, el)` | — |
 | リスト | `list_box`、`list_box_with`、`multi_list_box`、`multi_list_box_with` | `is_selected(i)`、`cursor()`、`focus_visible()`、`option(i, el)` | — |
@@ -126,6 +126,7 @@ checkbox(Binding::new(move || all_on(), move |v| set_all(v)), "すべて")
   - フォーカスはメニューの箱に置き、キーで「光っている行」を動かす（ARIA の `aria-activedescendant` と同じ形）。
   - 上下のキーは無効な行と区切りを飛ばし、端で反対側へ回る。Home/End もある。Enter と Space で選び、Right と Left でサブメニューに出入りし、Tab ですべて閉じる。
   - 選ぶと、その前に入れ子のメニューごと `on_dismiss` を呼ぶ。サブメニューもポインタを少し置くと開く。
+  - 開いたときから、またはキーが光る行を動かしたときから動いていないポインタは、下の行を光らせず、サブメニューも開かない。キーで開いたメニューがポインタの下に出ても、Enter はキーの行を選ぶ。ポインタが物理ピクセルで 1 以上動くと、そのとき下にある行が光る（同じ行の中で動いたときも）。開いたときウィンドウの外にあったポインタは、最初の動きから数える。押した行は、動いていなくても選ばれる。ホバーを自分で描く見た目は `pointer_moved()` が真の間だけ描く。位置はコアの `pointer_position()` で読む。
   - オプション（`MenuOptions`）：置き場所、間隔、つなぐ先（`anchor`）、押した位置（`at`、コンテキストメニュー用）、つなぐ先と同じ幅、`not_modal`。
   - 開くたびに行を作り直す。行の番号は見た目の側が付け、`item` と `submenu` で作った番号だけをキーがたどる。
 - **トーストとスナックバー**

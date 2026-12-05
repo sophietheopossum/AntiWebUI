@@ -198,6 +198,13 @@ pub struct MenuState {
     rows: Signal<Vec<Option<Row>>>,
     refs: Signal<Vec<NodeRef>>,
     timer: Signal<Option<Timeout>>,
+    /// The pointer has moved since the menu opened, or since the keys last moved through it.
+    moved: Signal<bool>,
+    /// Where the pointer was then, in window physical pixels; `None` if it was not over the
+    /// window.
+    rest: Signal<Option<PointF>>,
+    /// The row the pointer is over, lit or not.
+    under: Signal<Option<usize>>,
     is_sub: bool,
 }
 
@@ -214,6 +221,9 @@ impl MenuState {
             rows: signal(Vec::new()),
             refs: signal(Vec::new()),
             timer: signal(None),
+            moved: signal(false),
+            rest: signal(None),
+            under: signal(None),
             is_sub,
         }
     }
@@ -235,6 +245,28 @@ impl MenuState {
     /// The lit row came from the keys, so it should show the focus.
     pub fn keyed(&self) -> bool {
         self.keyed.get()
+    }
+
+    /// The pointer has moved since the menu opened, or since the keys last moved through it.
+    /// Until it does, a pointer resting over a row, which the menu opened or the keys scrolled
+    /// under it, neither lights that row nor opens its submenu, so Enter picks the row the keys
+    /// are on; its first move lights the row it is over. A look that draws hover itself shows it
+    /// only while this is true.
+    pub fn pointer_moved(&self) -> bool {
+        self.moved.get()
+    }
+
+    /// Lights row `i` and scrolls what it is in until it shows, keeping whether the keys lit it and
+    /// opening no submenu: for a menu that opens on what is chosen, so that the keys go on from
+    /// there. A row that can't be lit is left as it is.
+    pub fn light(&self, i: usize) {
+        if !self.can_be_lit(i) {
+            return;
+        }
+        self.lit.set(Some(i));
+        if let Some(row) = self.refs.with_untracked(|r| r.get(i).copied()) {
+            row.scroll_into_view();
+        }
     }
 
     /// The submenu of row `i` is open.
@@ -386,11 +418,18 @@ impl MenuState {
     }
 
     fn hover(&self, i: usize, inside: bool) {
+        self.under.update_untracked(|under| {
+            if inside {
+                *under = Some(i);
+            } else if *under == Some(i) {
+                *under = None;
+            }
+        });
         if let Some(running) = self.timer.get_untracked() {
             running.cancel();
             self.timer.set(None);
         }
-        if !inside {
+        if !inside || !self.has_moved() {
             return;
         }
         self.lit.set(Some(i));
@@ -401,6 +440,41 @@ impl MenuState {
             let wait = set_timeout(SUBMENU_AFTER, move || sub_open.set(Some(i)));
             self.timer.set(Some(wait));
         }
+    }
+
+    /// Whether the pointer has moved since it rested: by a whole physical pixel from where it
+    /// was, or at all if it was not over the window. A platform that tells a new popup the
+    /// pointer has come in tells it where it already was, to within rounding.
+    fn has_moved(&self) -> bool {
+        if self.moved.get_untracked() {
+            return true;
+        }
+        let away = match (self.rest.get_untracked(), pointer_position()) {
+            (Some(r), Some(p)) => (p.x - r.x).hypot(p.y - r.y) >= 1.0,
+            (None, Some(_)) => true,
+            (_, None) => false,
+        };
+        if away {
+            self.moved.set(true);
+        }
+        away
+    }
+
+    /// The pointer moved over the menu. Its first move lights the row it is over, which no
+    /// hover may tell of when the pointer stays on that row.
+    fn pointer_move(&self) {
+        if self.moved.get_untracked() || !self.has_moved() {
+            return;
+        }
+        if let Some(i) = self.under.get_untracked() {
+            self.hover(i, true);
+        }
+    }
+
+    /// From here on the pointer must move again before it lights a row.
+    fn rest_pointer(&self) {
+        self.moved.set(false);
+        self.rest.set(pointer_position());
     }
 
     fn key(&self, e: &KeyboardEvent) {
@@ -444,6 +518,8 @@ impl MenuState {
         self.sub_open.set(None);
         self.keyed.set(true);
         self.lit.set(next);
+        // Rows the keys scroll under a resting pointer don't take over from them.
+        self.rest_pointer();
         if let Some(row) = next.and_then(|i| self.refs.with_untracked(|r| r.get(i).copied())) {
             row.scroll_into_view();
         }
@@ -456,6 +532,8 @@ impl MenuState {
         self.lit.set(None);
         self.keyed.set(false);
         self.sub_open.set(None);
+        self.rest_pointer();
+        self.under.set(None);
     }
 }
 
@@ -466,8 +544,17 @@ where
     let content = setup(state);
     // What the platform closed can't come back, so it goes at once and gets built again.
     let gone = signal(false);
+    let root = node_ref();
     effect(move || {
         if state.open.get() {
+            // Opened again while the look still held it there, it isn't built again, so it takes
+            // the focus here, and shows the focus on a row only once a key moves, as when it is
+            // built.
+            if untrack(|| state.hold.get() && !gone.get()) {
+                root.focus();
+                state.keyed.set(false);
+                state.rest_pointer();
+            }
             gone.set(false);
         }
     });
@@ -494,7 +581,6 @@ where
             if options.match_anchor_width {
                 surface = surface.match_anchor_width();
             }
-            let root = node_ref();
             let view = surface
                 .child(
                     content()
@@ -505,6 +591,7 @@ where
                         // What it is declared in has nothing to do with what is pressed here.
                         .on_pointer_down(|e| e.stop_propagation())
                         .on_click(|e| e.stop_propagation())
+                        .on_pointer_move(move |_| state.pointer_move())
                         .on_key_down(move |e| state.key(e)),
                 )
                 .into_view();
