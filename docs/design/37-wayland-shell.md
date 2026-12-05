@@ -449,6 +449,7 @@ dev.set_volume(0.5) -> Task<..>; dev.set_muted(true); audio.set_default(&dev)
 
 - **アプリ（`apps()`）：**
   - `XDG_DATA_DIRS/applications` の .desktop を読む。`Name[ja]` などのロケールの名前、`NoDisplay`、`OnlyShowIn` に従う。
+  - 開くファイルの種類（`MimeType=`）を `mime_types` に、ロケールによらない `Name=` を `untranslated_name` に持つ。設定の画面が既定のアプリを選ぶのに使う。
   - 検索：`apps.search("fire")`。名前、汎用名、キーワードへの部分一致と頭文字で探す。
   - アイコン：アイコンテーマから探したパスを返し、`img()` に渡せる。
   - 起動：`app.launch()` は Exec のフィールドコードを外して、`setsid` で起動する。`xdg_activation` のトークンを渡すので、起動したアプリが前に出る。
@@ -662,6 +663,7 @@ src/anti-webui-wayland-shell/
     - PipeWire が再起動したときの繋ぎ直しは、まだない。
   - `apps()`（feature `apps`）：
     - .desktop を読み、ロケールの名前と表示の条件（`NoDisplay`、`OnlyShowIn` など、`TryExec`）に従う。inotify で追従する。
+    - `MimeType=` の一覧（`mime_types`）と、ロケールによらない `Name=`（`untranslated_name`）も持つ。
     - 検索は、名前の頭、語の頭、頭文字、汎用名、部分一致、キーワードの順に並べる。
     - アイコンはアイコンテーマの仕様どおりに探す（GTK の設定、kdeglobals、hicolor、pixmaps）。`icon_path(name, size)` は他の名前（トレイ、通知）にも使える。
     - 起動では、Exec のクォートとフィールドコードを処理し、二重 fork と `setsid` で切り離す。シェルの接続で取った `xdg_activation_v1` のトークンを渡す。`Terminal=true` は端末の中で動かす。

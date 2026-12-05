@@ -24,6 +24,9 @@ pub struct Application {
     pub id: String,
     /// In the language of the user, if the file has it.
     pub name: String,
+    /// The `Name=` value itself, in no language: what the file says whatever `Name[..]=` it has,
+    /// or [`Application::name`] when it has no `Name=` of its own.
+    pub untranslated_name: Arc<str>,
     /// What it is, like "Web Browser".
     pub generic_name: Option<String>,
     pub comment: Option<String>,
@@ -31,6 +34,9 @@ pub struct Application {
     pub icon: Option<String>,
     pub keywords: Vec<String>,
     pub categories: Vec<String>,
+    /// The kinds of file it opens: its `MimeType=` list, the first such key, in no language, as
+    /// the file has it. Shared, as [`Apps::all`] copies the whole list.
+    pub mime_types: Arc<[String]>,
     /// It runs in a terminal.
     pub terminal: bool,
     /// What else it can be started to do, like a new private window.
@@ -426,6 +432,11 @@ fn read_app(
     }
     let exec = g.raw("Exec").map(unescape)?;
     let name = g.string("Name")?;
+    let untranslated_name = g
+        .raw("Name")
+        .map(unescape)
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| name.clone());
     let icon = g.string("Icon");
     let context = Arc::new(Context {
         id: id.to_owned(),
@@ -455,11 +466,14 @@ fn read_app(
     Some(Application {
         id: id.to_owned(),
         name,
+        untranslated_name: untranslated_name.into(),
         generic_name: g.string("GenericName"),
         comment: g.string("Comment"),
         icon,
         keywords: g.list("Keywords"),
         categories: g.list("Categories"),
+        // Not `list`, which takes a `MimeType[..]=` first.
+        mime_types: g.raw("MimeType").map(split_list).unwrap_or_default().into(),
         terminal: g.bool("Terminal"),
         actions,
         exec,
@@ -1115,6 +1129,34 @@ mod tests {
         assert!(read_app("a", Path::new("/a"), &hidden, &[], &[]).is_none());
         let link = text.replace("Type=Application", "Type=Link");
         assert!(read_app("a", Path::new("/a"), &link, &[], &[]).is_none());
+    }
+
+    #[test]
+    fn the_kinds_of_file_and_the_name_in_no_language_are_kept() {
+        let ja = vec!["ja_JP".to_owned(), "ja".to_owned()];
+        let read = |text: &str, locales: &[String]| {
+            read_app("a.desktop", Path::new("/a.desktop"), text, &[], locales).unwrap()
+        };
+        let text = "[Desktop Entry]\nType=Application\nName[ja]=アルファ\nName=Alpha\\sEditor\nName=Second\nExec=alpha %F\nMimeType[ja]=x/y;\nMimeType=a/b;c/d\\;e;;\nMimeType=f/g;\n";
+        for locales in [&ja[..], &[]] {
+            let app = read(text, locales);
+            // The first `MimeType=`, its escapes undone and its empty items dropped; never the
+            // one of a language.
+            assert_eq!(*app.mime_types, ["a/b".to_owned(), "c/d;e".to_owned()]);
+            // The first `Name=`, unescaped, whatever the language.
+            assert_eq!(&*app.untranslated_name, "Alpha Editor");
+        }
+        assert_eq!(read(text, &ja).name, "アルファ");
+        assert_eq!(read(text, &[]).name, "Alpha Editor");
+        // None.
+        let bare = "[Desktop Entry]\nType=Application\nName=Bare\nExec=bare\n";
+        assert!(read(bare, &[]).mime_types.is_empty());
+        // A file with a name only in a language is shown by it, in that language.
+        let only = "[Desktop Entry]\nType=Application\nName[ja]=ベータ\nExec=beta\n";
+        assert_eq!(&*read(only, &ja).untranslated_name, "ベータ");
+        // The kinds of a later group are not the entry's.
+        let later = "[Desktop Entry]\nType=Application\nName=C\nExec=c\n\n[Desktop Action new]\nMimeType=z/z;\n";
+        assert!(read(later, &[]).mime_types.is_empty());
     }
 
     #[test]
