@@ -464,6 +464,13 @@ pub fn window_scale() -> Scale {
     window_scale_signal().get()
 }
 
+/// Where the pointer was last seen over the window, in window physical pixels, or `None` while it
+/// is not over it. Reading it tracks nothing: it is for asking now and then (whether the pointer
+/// has moved since a menu opened, say), not for following it.
+pub fn pointer_position() -> Option<PointF> {
+    with_doc(|d| d.state.pointer)
+}
+
 pub(crate) fn tell_window_scale(scale: Scale) {
     window_scale_signal().set_if_changed(scale);
 }
@@ -1406,6 +1413,7 @@ impl IntoView for Text {
             in_svg: false,
             rich: None,
             row: None,
+            ellipsis: None,
         }));
         node.style.base = self.style;
         let id = create_node(node);

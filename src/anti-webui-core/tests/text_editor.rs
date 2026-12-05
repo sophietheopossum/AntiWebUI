@@ -2,7 +2,7 @@
 
 use anti_webui_core::Ui;
 use anti_webui_core::event::*;
-use anti_webui_core::geometry::{PointF, Scale, SizeI};
+use anti_webui_core::geometry::{PointF, PointI, Scale, SizeI};
 use anti_webui_core::prelude::*;
 use anti_webui_core::tree::{NodeId, NodeKind, with_doc};
 use std::rc::Rc;
@@ -319,6 +319,28 @@ fn a_keystroke_in_a_long_text_is_quick_and_touches_one_row() {
         .count();
     assert_eq!(changed, 1);
     eprintln!("5000 lines: built in {built:?}, a keystroke in {typed:?}");
+}
+
+/// Where the editor is scrolled to once the caret went down 30 lines of 40, with the editor in a
+/// box styled by `outer`.
+fn scrolled_down_30_lines(outer: impl FnOnce(Div) -> Div + 'static) -> PointI {
+    let text: Vec<String> = (0..40).map(|i| format!("line {i}")).collect();
+    let source = signal(text.join("\n"));
+    let mut ui = mount(move || outer(div()).child(editor(source)));
+    click(&mut ui, PointF::new(5.0, 5.0), 0);
+    for _ in 0..30 {
+        named(&mut ui, NamedKey::ArrowDown);
+    }
+    let h = host();
+    with_doc(|d| d.nodes[h].scroll)
+}
+
+#[test]
+fn the_caret_scrolls_into_view_in_the_editors_own_pixels_whatever_it_is_scaled_by() {
+    let plain = scrolled_down_30_lines(|d| d);
+    assert!(plain.y > 0, "it scrolled");
+    let scaled = scrolled_down_30_lines(|d| d.scale(0.8_f32).transform_origin(0.0, 0.0));
+    assert_eq!(scaled, plain);
 }
 
 fn button(ui: &mut Ui, p: PointF, pressed: bool, time: u32) {

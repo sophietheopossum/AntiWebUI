@@ -11,7 +11,7 @@ use crate::scene::{
 };
 use crate::shader::{Image, ShaderPaint};
 use crate::text::selection::{node_range, selectable_text_nodes};
-use crate::text::{Brush, TextLayout};
+use crate::text::{Brush, Ellipsis, TextLayout};
 use crate::tree::{Document, LayerMemo, Node, NodeId, NodeKind, popup_id};
 use anti_webui_style::{
     BackgroundRepeat, BackgroundSize, Color, ComputedStyle, ImageRendering, Length, ObjectFit,
@@ -1288,9 +1288,11 @@ impl Painter<'_> {
                     opacity,
                     key: id.data().as_ffi(),
                 };
+                let cut = t.ellipsis.as_deref();
                 match &t.rich {
                     Some(rich) => self.text_layout_with(
                         &t.layout,
+                        cut,
                         node.abs.origin(),
                         node.clip_shape(),
                         ink,
@@ -1301,6 +1303,7 @@ impl Painter<'_> {
                     ),
                     None => self.text_layout_with(
                         &t.layout,
+                        cut,
                         node.abs.origin(),
                         node.clip_shape(),
                         ink,
@@ -1818,6 +1821,7 @@ impl Painter<'_> {
             let color = c.color.with_alpha(c.color.a * 0.45);
             self.text_layout(
                 &edit.placeholder_layout,
+                None,
                 origin,
                 fade(color, opacity),
                 clip,
@@ -1825,8 +1829,15 @@ impl Painter<'_> {
                 false,
             );
         } else {
+            // Its end is "…" only while there is no caret to show where it is, and nothing
+            // scrolled the start away: what Chromium does for an input that isn't focused.
+            let caret = focused && doc.state.window_focused && !edit.read_only;
+            let cut = edit.ellipsis.as_deref().filter(|_| {
+                edit.scroll.x == 0 && edit.preedit.is_none() && edit.drop_caret.is_none() && !caret
+            });
             self.text_layout(
                 &edit.layout,
+                cut,
                 origin,
                 fade(c.color, opacity),
                 clip,
@@ -1938,9 +1949,11 @@ impl Painter<'_> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn text_layout(
         &mut self,
         layout: &TextLayout,
+        cut: Option<&Ellipsis>,
         origin: PointI,
         color: Color,
         clip: Clip,
@@ -1948,16 +1961,17 @@ impl Painter<'_> {
         strikethrough: bool,
     ) {
         let ink = Ink::PLAIN;
-        self.text_layout_with(layout, origin, clip, ink, |_| {
+        self.text_layout_with(layout, cut, origin, clip, ink, |_| {
             (color, underline, strikethrough)
         });
     }
 
     /// Paints the runs of a text with the color and lines `style` gives for their brush, with the
-    /// shadows and strokes of `ink`.
+    /// shadows and strokes of `ink`, and its lines too long for it cut where `cut` says.
     fn text_layout_with(
         &mut self,
         layout: &TextLayout,
+        cut: Option<&Ellipsis>,
         origin: PointI,
         clip: Clip,
         ink: Ink<'_>,
@@ -1966,6 +1980,7 @@ impl Painter<'_> {
         let scale = self.doc.scale.as_f32();
         let text = Lettering {
             layout,
+            cut,
             origin,
             ink: &ink,
             scale,
@@ -2138,6 +2153,8 @@ impl Ink<'_> {
 /// A text as it is to be painted.
 struct Lettering<'a, F> {
     layout: &'a TextLayout,
+    /// Its lines that end in "…".
+    cut: Option<&'a Ellipsis>,
     origin: PointI,
     ink: &'a Ink<'a>,
     /// Physical pixels per logical pixel.
@@ -2148,7 +2165,8 @@ struct Lettering<'a, F> {
 
 impl<F: Fn(Brush) -> (Color, bool, bool)> Lettering<'_, F> {
     /// The letters, their strokes and their lines, moved by `shift`, into `out`: in their colors,
-    /// or all in `tint` (for a shadow).
+    /// or all in `tint` (for a shadow). A line that `cut` cuts keeps the glyphs before the cut
+    /// and ends in the mark, in the color and lines of the text itself.
     fn letters(
         &self,
         out: &mut Vec<Primitive>,
@@ -2156,89 +2174,146 @@ impl<F: Fn(Brush) -> (Color, bool, bool)> Lettering<'_, F> {
         clip: Clip,
         tint: Option<Color>,
     ) {
-        let (ink, scale, style) = (self.ink, self.scale, self.style);
+        let style = self.style;
         let (ox, oy) = (
             self.origin.x as f32 + shift.0,
             self.origin.y as f32 + shift.1,
         );
-        for line in self.layout.layout.lines() {
+        for (index, line) in self.layout.layout.lines().enumerate() {
+            let cut = self
+                .cut
+                .and_then(|e| e.cuts.iter().find(|c| c.line == index));
+            // The glyphs still to draw on the line, which is all of them unless it is cut.
+            let mut left = cut.map_or(usize::MAX, |c| c.glyphs);
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(glyph_run) = item else {
                     continue;
                 };
-                let (color, underline, strikethrough) = style(glyph_run.style().brush);
-                let color = tint.unwrap_or(color);
-                let run = glyph_run.run();
-                let synthesis = run.synthesis();
+                if left == 0 {
+                    continue;
+                }
                 let glyphs: Vec<Glyph> = glyph_run
                     .positioned_glyphs()
+                    .take(left)
                     .map(|g| Glyph {
                         id: g.id,
                         x: ox + g.x,
                         y: (oy + g.y).round(),
                     })
                     .collect();
-                if !glyphs.is_empty() {
-                    let paint = |out: &mut Vec<Primitive>, color: Color, stroke: f32| {
-                        out.push(Primitive::Glyphs(GlyphRun {
-                            font: run.font().clone(),
-                            size: run.font_size(),
-                            normalized_coords: rounded_coords(
-                                run.normalized_coords().iter().map(|c| c.to_bits()),
-                            ),
-                            embolden: synthesis.embolden(),
-                            skew: synthesis.skew(),
-                            color,
-                            stroke,
-                            glyphs: glyphs.clone(),
-                            clip,
-                        }));
-                    };
-                    // The last stroke is the lowest.
-                    let strokes = |out: &mut Vec<Primitive>| {
-                        for s in ink.strokes.iter().rev() {
-                            let c = tint.unwrap_or_else(|| fade(s.color, ink.opacity));
-                            if s.width > 0.0 && !c.is_transparent() {
-                                paint(out, c, s.width * scale);
-                            }
-                        }
-                    };
-                    if ink.order == PaintOrder::Stroke {
-                        strokes(out);
-                        paint(out, color, 0.0);
-                    } else {
-                        paint(out, color, 0.0);
-                        strokes(out);
-                    }
-                }
-                let m = run.font_metrics();
+                left -= glyphs.len();
                 let x0 = (ox + glyph_run.offset()).round() as i32;
-                let x1 = (ox + glyph_run.offset() + glyph_run.advance()).round() as i32;
-                let baseline = (oy + glyph_run.baseline()).round() as i32;
-                let mut fill = |rect: RectI| {
-                    if color.is_transparent() || rect.is_empty() {
-                        return;
+                let x1 = match cut {
+                    None => (ox + glyph_run.offset() + glyph_run.advance()).round() as i32,
+                    Some(c) => {
+                        (ox + c.x.min(glyph_run.offset() + glyph_run.advance())).round() as i32
                     }
-                    out.push(Primitive::Quad(Quad {
-                        rect,
-                        background: color,
-                        border_widths: [0; 4],
-                        border_color: Color::TRANSPARENT,
-                        radii: [0.0; 4],
-                        clip,
-                    }))
                 };
-                if underline {
-                    let t = m.underline_size.round().max(1.0) as i32;
-                    let y = baseline - m.underline_offset.round() as i32;
-                    fill(RectI::new(x0, y, x1 - x0, t));
-                }
-                if strikethrough {
-                    let t = m.strikethrough_size.round().max(1.0) as i32;
-                    let y = baseline - m.strikethrough_offset.round() as i32;
-                    fill(RectI::new(x0, y, x1 - x0, t));
+                let baseline = (oy + glyph_run.baseline()).round() as i32;
+                let (color, underline, strikethrough) = style(glyph_run.style().brush);
+                let lines = (underline, strikethrough, x0, x1, baseline);
+                self.run(out, glyph_run.run(), glyphs, color, lines, clip, tint);
+            }
+            let (Some(c), Some(e)) = (cut, self.cut) else {
+                continue;
+            };
+            // The mark sits on the line's baseline, where the glyphs kept end.
+            let (ox, baseline) = (ox + c.x, oy + line.metrics().baseline);
+            let (color, underline, strikethrough) = style(0);
+            for mark in e.mark.layout.lines() {
+                for item in mark.items() {
+                    let PositionedLayoutItem::GlyphRun(glyph_run) = item else {
+                        continue;
+                    };
+                    let glyphs: Vec<Glyph> = glyph_run
+                        .positioned_glyphs()
+                        .map(|g| Glyph {
+                            id: g.id,
+                            x: ox + g.x,
+                            y: (baseline + g.y - glyph_run.baseline()).round(),
+                        })
+                        .collect();
+                    let x0 = (ox + glyph_run.offset()).round() as i32;
+                    let x1 = (ox + glyph_run.offset() + glyph_run.advance()).round() as i32;
+                    let lines = (underline, strikethrough, x0, x1, baseline.round() as i32);
+                    self.run(out, glyph_run.run(), glyphs, color, lines, clip, tint);
                 }
             }
+        }
+    }
+
+    /// The glyphs of one run, their strokes, and its underline and strike-through from `x0` to
+    /// `x1` (`lines`: whether each is drawn, then `x0`, `x1` and the baseline).
+    #[allow(clippy::too_many_arguments)]
+    fn run(
+        &self,
+        out: &mut Vec<Primitive>,
+        run: &parley::Run<'_, Brush>,
+        glyphs: Vec<Glyph>,
+        color: Color,
+        (underline, strikethrough, x0, x1, baseline): (bool, bool, i32, i32, i32),
+        clip: Clip,
+        tint: Option<Color>,
+    ) {
+        let (ink, scale) = (self.ink, self.scale);
+        let color = tint.unwrap_or(color);
+        let synthesis = run.synthesis();
+        if !glyphs.is_empty() {
+            let paint = |out: &mut Vec<Primitive>, color: Color, stroke: f32| {
+                out.push(Primitive::Glyphs(GlyphRun {
+                    font: run.font().clone(),
+                    size: run.font_size(),
+                    normalized_coords: rounded_coords(
+                        run.normalized_coords().iter().map(|c| c.to_bits()),
+                    ),
+                    embolden: synthesis.embolden(),
+                    skew: synthesis.skew(),
+                    color,
+                    stroke,
+                    glyphs: glyphs.clone(),
+                    clip,
+                }));
+            };
+            // The last stroke is the lowest.
+            let strokes = |out: &mut Vec<Primitive>| {
+                for s in ink.strokes.iter().rev() {
+                    let c = tint.unwrap_or_else(|| fade(s.color, ink.opacity));
+                    if s.width > 0.0 && !c.is_transparent() {
+                        paint(out, c, s.width * scale);
+                    }
+                }
+            };
+            if ink.order == PaintOrder::Stroke {
+                strokes(out);
+                paint(out, color, 0.0);
+            } else {
+                paint(out, color, 0.0);
+                strokes(out);
+            }
+        }
+        let m = run.font_metrics();
+        let mut fill = |rect: RectI| {
+            if color.is_transparent() || rect.is_empty() {
+                return;
+            }
+            out.push(Primitive::Quad(Quad {
+                rect,
+                background: color,
+                border_widths: [0; 4],
+                border_color: Color::TRANSPARENT,
+                radii: [0.0; 4],
+                clip,
+            }))
+        };
+        if underline {
+            let t = m.underline_size.round().max(1.0) as i32;
+            let y = baseline - m.underline_offset.round() as i32;
+            fill(RectI::new(x0, y, x1 - x0, t));
+        }
+        if strikethrough {
+            let t = m.strikethrough_size.round().max(1.0) as i32;
+            let y = baseline - m.strikethrough_offset.round() as i32;
+            fill(RectI::new(x0, y, x1 - x0, t));
         }
     }
 }

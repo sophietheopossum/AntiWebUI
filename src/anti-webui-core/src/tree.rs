@@ -84,6 +84,8 @@ pub struct TextData {
     pub rich: Option<Box<crate::text::rich::RichData>>,
     /// The editor it is a line of, for a line of a `text_editor`.
     pub row: Option<Box<crate::text::editor::RowLink>>,
+    /// Where its lines too long for it end in "…", with `text_ellipsis`, as of the last layout.
+    pub ellipsis: Option<Box<crate::text::Ellipsis>>,
 }
 
 /// What a popup's surface needs to hold its box and what sticks out of it.
@@ -559,6 +561,9 @@ pub struct WindowState {
     pub dragging: Option<NodeId>,
     /// What would take what is being dragged.
     pub drag_over: Option<NodeId>,
+    /// The last place the window saw the pointer, in window physical pixels; `None` after it
+    /// left. What `pointer_position` reads.
+    pub pointer: Option<PointF>,
 }
 
 pub struct Document {
@@ -935,6 +940,31 @@ impl Document {
             space = next;
         }
         r
+    }
+
+    /// Whether a node's coordinates only move on the way to the window's, by whole pixels or not,
+    /// with nothing scaling or turning them.
+    pub(crate) fn only_moves(&self, node: &Node) -> bool {
+        let mut space = node.space;
+        while let Some((m, next)) = space.and_then(|s| self.step_out(s)) {
+            if !m.is_translation() {
+                return false;
+            }
+            space = next;
+        }
+        true
+    }
+
+    /// How the coordinates of the space `from` go to those of `to`, a space it is in. `None` if
+    /// `to` is not on the way out.
+    pub(crate) fn matrix_out(&self, from: Option<NodeId>, to: Option<NodeId>) -> Option<Affine> {
+        let (mut m, mut space) = (Affine::IDENTITY, from);
+        while space != to {
+            let (step, next) = self.step_out(space?)?;
+            m = step.then_apply(&m);
+            space = next;
+        }
+        Some(m)
     }
 
     /// From window coordinates to a node's. `None` if a transform flattens it away.

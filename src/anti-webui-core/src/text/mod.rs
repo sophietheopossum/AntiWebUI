@@ -651,6 +651,56 @@ fn parley_style(style: FontStyle) -> parley::FontStyle {
     }
 }
 
+/// What the lines of a text too long for its box show instead of their ends (`text_ellipsis`):
+/// made by layout, read by paint. The shaped text stays whole, so selection, the caret and
+/// access keep all of it. See `docs/design/04-text.md`.
+#[doc(hidden)]
+pub struct Ellipsis {
+    /// "…" shaped in the style of the text.
+    pub mark: TextLayout,
+    /// Each line wider than its box.
+    pub cuts: Vec<Cut>,
+}
+
+/// Where a line too long for its box is cut.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[doc(hidden)]
+pub struct Cut {
+    /// The line, by its index.
+    pub line: usize,
+    /// How many of its glyphs are kept, in the order they are drawn (left to right).
+    pub glyphs: usize,
+    /// Where the clusters kept end and the mark is drawn, in layout coordinates (physical
+    /// pixels).
+    pub x: f32,
+}
+
+impl Ellipsis {
+    /// The text the mark is.
+    pub const MARK: &'static str = "…";
+
+    /// The cuts of `layout` at `width`, with the mark of the last one if it is in `style`
+    /// still (shaping it again otherwise), or `None` when every line fits.
+    pub(crate) fn of(
+        ts: &mut TextSystem,
+        layout: &TextLayout,
+        width: i32,
+        style: &ShapeStyle,
+        last: Option<Box<Ellipsis>>,
+    ) -> Option<Box<Ellipsis>> {
+        let width = width as f32;
+        if !layout.overflows(width) {
+            return None;
+        }
+        let mut mark = last.map(|e| e.mark).unwrap_or_default();
+        if mark.shape(ts, Self::MARK, 0, style) {
+            mark.break_lines(None);
+        }
+        let cuts = layout.cuts(width, mark.layout.width());
+        (!cuts.is_empty()).then(|| Box::new(Ellipsis { mark, cuts }))
+    }
+}
+
 /// A shaped paragraph that can be re-broken at different widths cheaply.
 #[derive(Default)]
 #[doc(hidden)]
@@ -930,6 +980,66 @@ impl TextLayout {
 
     pub fn max_content_width(&self) -> i32 {
         self.layout.calculate_content_widths().max.ceil() as i32
+    }
+
+    /// The right end of a line's letters, without the whitespace that hangs past it.
+    fn line_end(line: &parley::Line<'_, Brush>) -> f32 {
+        let m = line.metrics();
+        m.inline_min_coord + m.offset + m.advance - m.hanging_advance
+    }
+
+    /// Some line is wider than `width` physical pixels.
+    pub fn overflows(&self, width: f32) -> bool {
+        self.layout.lines().any(|l| Self::line_end(&l) > width)
+    }
+
+    /// Where each line wider than `width` is cut so that it and a mark `mark` wide fit in it:
+    /// after the last whole cluster that ends at least `mark` before `width`, or at the start if
+    /// none does (the mark is then cut by what cuts the text, as in CSS). A ligature is kept or
+    /// dropped whole. Nothing for a paragraph that runs right to left, nor for a line with boxes
+    /// among its words: they are drawn as they are.
+    pub fn cuts(&self, width: f32, mark: f32) -> Vec<Cut> {
+        if self.layout.is_rtl() {
+            return Vec::new();
+        }
+        let limit = width - mark;
+        let mut cuts = Vec::new();
+        for (index, line) in self.layout.lines().enumerate() {
+            if Self::line_end(&line) <= width
+                || line
+                    .items()
+                    .any(|i| matches!(i, PositionedLayoutItem::InlineBox(_)))
+            {
+                continue;
+            }
+            let m = line.metrics();
+            // Where the first glyph run starts, as parley puts it (`GlyphRun::offset`).
+            let mut x = m.inline_min_coord + m.offset;
+            let mut glyphs = 0;
+            // The runs and their clusters in the order they are drawn. A cluster's glyphs are
+            // those of all of its ligature, which the clusters after it in it have none of.
+            'line: for run in line.runs() {
+                for cluster in run.visual_clusters() {
+                    let (count, advance) = cluster
+                        .glyphs()
+                        .fold((0, 0.0f32), |(n, a), g| (n + 1, a + g.advance));
+                    if count == 0 {
+                        continue;
+                    }
+                    if x + advance > limit {
+                        break 'line;
+                    }
+                    x += advance;
+                    glyphs += count;
+                }
+            }
+            cuts.push(Cut {
+                line: index,
+                glyphs,
+                x,
+            });
+        }
+        cuts
     }
 
     /// How far down the first baseline is.

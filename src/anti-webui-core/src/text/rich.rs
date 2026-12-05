@@ -284,6 +284,7 @@ impl IntoView for RichText {
                 hovered: None,
             })),
             row: None,
+            ellipsis: None,
         }));
         node.style.base = self.style;
         let id = create_node(node);

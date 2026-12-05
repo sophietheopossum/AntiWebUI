@@ -79,6 +79,9 @@ pub struct EditData {
     pub drag: Option<(Granularity, usize, usize)>,
     /// Where what is dragged over it would go.
     pub drop_caret: Option<usize>,
+    /// Where a single line too long for it ends in "…", with `text_ellipsis`, as of the last
+    /// layout. It is drawn only while it shows no caret and is not scrolled.
+    pub ellipsis: Option<Box<crate::text::Ellipsis>>,
 
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
@@ -146,6 +149,7 @@ impl EditData {
             caret_epoch: Instant::now(),
             drag: None,
             drop_caret: None,
+            ellipsis: None,
             undo: Vec::new(),
             redo: Vec::new(),
             last_edit: EditKind::Other,

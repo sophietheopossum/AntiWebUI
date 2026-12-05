@@ -14,9 +14,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 fn window(ui: &mut Ui, w: i32, h: i32) {
+    window_at(ui, w, h, Scale::ONE);
+}
+
+fn window_at(ui: &mut Ui, w: i32, h: i32, scale: Scale) {
     ui.handle_event(WindowEvent::Resized {
         size: SizeI::new(w, h),
-        scale: Scale::ONE,
+        scale,
     });
     ui.update();
 }
@@ -402,6 +406,310 @@ fn a_scroller_in_a_transform_is_part_of_its_content() {
     frame(&mut ui);
     assert_eq!(row.rect().unwrap(), RectI::new(100, 10, 100, 40));
     assert!(hovered_by(&mut ui, 150.0, 20.0, row));
+}
+
+/// Twenty rows `row_h` high, of which `row` is the `at`th.
+fn rows(row: NodeRef, at: usize, row_h: f32) -> impl Iterator<Item = Div> {
+    (0..20).map(move |i| {
+        let d = div().h(row_h);
+        if i == at { d.node_ref(row) } else { d }
+    })
+}
+
+/// A scroller 100 by 100 of twenty rows `row_h` high, of which `row` is the `at`th.
+fn scroller_of(scroller: NodeRef, row: NodeRef, at: usize, row_h: f32) -> Div {
+    div()
+        .w(100.0)
+        .h(100.0)
+        .overflow_y_scroll()
+        .node_ref(scroller)
+        .children(rows(row, at, row_h))
+}
+
+/// `view` in a window 300 by 300.
+fn shown<V: IntoView>(view: impl FnOnce() -> V) -> Ui {
+    let mut ui = Ui::new(view);
+    window(&mut ui, 300, 300);
+    frame(&mut ui);
+    ui
+}
+
+/// The scroller of `scroller_of` in a box styled by `outer`.
+fn rows_in(
+    outer: impl FnOnce(Div) -> Div + 'static,
+    scroller: NodeRef,
+    row: NodeRef,
+    at: usize,
+    row_h: f32,
+) -> Ui {
+    shown(move || {
+        div()
+            .size_full()
+            .child(outer(div()).child(scroller_of(scroller, row, at, row_h)))
+    })
+}
+
+/// Scrolls `row` into view, and checks that doing it again moves nothing. How far `scroller` is
+/// scrolled then, and the row's rect.
+fn scroll_to_row(ui: &mut Ui, scroller: NodeRef, row: NodeRef) -> (PointF, RectI) {
+    row.scroll_into_view();
+    frame(ui);
+    let (scrolled, at) = (scroller.scroll_offset(), row.rect().unwrap());
+    row.scroll_into_view();
+    frame(ui);
+    assert_eq!(scroller.scroll_offset(), scrolled, "where it shows already");
+    assert_eq!(row.rect().unwrap(), at);
+    (scrolled, at)
+}
+
+/// Scrolls the scroller of `rows_in`, with rows 30 high, from `from` until row 10 shows. How far
+/// it scrolled, and the row's rect.
+fn show_row_10(outer: impl FnOnce(Div) -> Div + 'static, from: f32) -> (PointF, RectI) {
+    let (scroller, row) = (node_ref(), node_ref());
+    let mut ui = rows_in(outer, scroller, row, 10, 30.0);
+    scroller.scroll_to(0.0, from);
+    frame(&mut ui);
+    assert_eq!(scroller.scroll_offset(), PointF::new(0.0, from));
+    scroll_to_row(&mut ui, scroller, row)
+}
+
+// Row 10 is at 300..330 in the content. Scrolling counts in the scroller's own pixels, whatever a
+// transform makes of them in the window: the row ends at the bottom of the view, 100 high, when
+// 230 are scrolled, and starts at its top when 300 are.
+
+#[test]
+fn scrolling_into_view_through_a_scale_counts_in_the_scrollers_own_pixels() {
+    let (scrolled, at) = show_row_10(|d| d.scale(0.8_f32).transform_origin(0.0, 0.0), 0.0);
+    assert_eq!(scrolled, PointF::new(0.0, 230.0));
+    // It is at 70..100 then. 0.8 in f32 is a hair more than 0.8, which puts that, and the 100
+    // wide, at 56.0000008..80.0000012 and 0..80.0000012 in the window: the row's rect is the
+    // whole box around them.
+    assert_eq!(at, RectI::new(0, 56, 81, 25));
+}
+
+#[test]
+fn scrolling_up_into_view_through_a_scale_counts_in_the_scrollers_own_pixels() {
+    let (scrolled, _) = show_row_10(|d| d.scale(0.8_f32).transform_origin(0.0, 0.0), 400.0);
+    assert_eq!(scrolled, PointF::new(0.0, 300.0));
+}
+
+#[test]
+fn scrolling_into_view_through_a_scale_above_one_counts_in_the_scrollers_own_pixels() {
+    // The row ends half a pixel into the window's, at 412.5.
+    let (scrolled, _) = show_row_10(|d| d.scale(1.25_f32).transform_origin(0.0, 0.0), 0.0);
+    assert_eq!(scrolled, PointF::new(0.0, 230.0));
+}
+
+#[test]
+fn scrolling_into_view_through_a_turn_counts_in_the_scrollers_own_pixels() {
+    // Turned, the box around the row in the window is larger than the row.
+    let (scrolled, _) = show_row_10(|d| d.rotate(30.0_f32), 0.0);
+    assert_eq!(scrolled, PointF::new(0.0, 230.0));
+}
+
+#[test]
+fn scrolling_into_view_through_a_scale_to_nothing_counts_in_the_scrollers_own_pixels() {
+    // Then the row shows when the scale grows.
+    let (scrolled, _) = show_row_10(|d| d.scale(0.0_f32).transform_origin(0.0, 0.0), 0.0);
+    assert_eq!(scrolled, PointF::new(0.0, 230.0));
+}
+
+#[test]
+fn scrolling_into_view_in_a_scaled_scroller_counts_in_its_own_pixels() {
+    let (scroller, row) = (node_ref(), node_ref());
+    let mut ui = shown(move || {
+        div().size_full().child(
+            scroller_of(scroller, row, 10, 30.0)
+                .scale(0.8_f32)
+                .transform_origin(0.0, 0.0),
+        )
+    });
+    let (scrolled, at) = scroll_to_row(&mut ui, scroller, row);
+    assert_eq!(scrolled, PointF::new(0.0, 230.0));
+    assert_eq!(at, RectI::new(0, 56, 81, 25));
+}
+
+/// A scroller 100 by 100 of twenty columns `column_w` wide and 30 high, of which `column` is the
+/// `at`th.
+fn columns_of(scroller: NodeRef, column: NodeRef, at: usize, column_w: f32) -> Div {
+    div()
+        .w(100.0)
+        .h(100.0)
+        .flex()
+        .flex_row()
+        .overflow_x_scroll()
+        .node_ref(scroller)
+        .children((0..20).map(move |i| {
+            let d = div().w(column_w).h(30.0).flex_none();
+            if i == at { d.node_ref(column) } else { d }
+        }))
+}
+
+#[test]
+fn scrolling_sideways_into_view_through_a_scale_counts_in_the_scrollers_own_pixels() {
+    let (scroller, column) = (node_ref(), node_ref());
+    let mut ui = shown(move || {
+        div().size_full().child(
+            div()
+                .scale(0.8_f32)
+                .transform_origin(0.0, 0.0)
+                .child(columns_of(scroller, column, 10, 30.0)),
+        )
+    });
+    let (scrolled, at) = scroll_to_row(&mut ui, scroller, column);
+    assert_eq!(scrolled, PointF::new(230.0, 0.0));
+    assert_eq!(at, RectI::new(56, 0, 25, 25));
+}
+
+#[test]
+fn scrolling_into_view_through_a_scale_scrolls_each_scroller_in_its_own_pixels() {
+    let (outer, inner, row) = (node_ref(), node_ref(), node_ref());
+    // The inner scroller is at 300..400 in the outer one, and row 9 at 270..300 in it.
+    let mut ui = shown(move || {
+        div().size_full().child(
+            div().scale(0.8_f32).transform_origin(0.0, 0.0).child(
+                div()
+                    .w(100.0)
+                    .h(100.0)
+                    .overflow_y_scroll()
+                    .node_ref(outer)
+                    .child(div().h(300.0))
+                    .child(scroller_of(inner, row, 9, 30.0))
+                    .child(div().h(600.0)),
+            ),
+        )
+    });
+    let (scrolled, at) = scroll_to_row(&mut ui, inner, row);
+    assert_eq!(scrolled, PointF::new(0.0, 200.0));
+    // The row is at 370..400 in the outer scroller then, and at 70..100 in its view when 300 are
+    // scrolled.
+    assert_eq!(outer.scroll_offset(), PointF::new(0.0, 300.0));
+    assert_eq!(at, RectI::new(0, 56, 81, 25));
+}
+
+#[test]
+fn scrolling_into_view_in_a_scaled_box_in_a_page_counts_each_scroller_in_its_own_pixels() {
+    let (page, scroller, row) = (node_ref(), node_ref(), node_ref());
+    let mut ui = shown(move || {
+        div()
+            .w(300.0)
+            .h(300.0)
+            .overflow_y_scroll()
+            .node_ref(page)
+            .child(div().h(500.0))
+            .child(
+                div()
+                    .scale(1.25_f32)
+                    .transform_origin(0.0, 0.0)
+                    .child(scroller_of(scroller, row, 10, 30.0)),
+            )
+            .child(div().h(1000.0))
+    });
+    let (scrolled, at) = scroll_to_row(&mut ui, scroller, row);
+    assert_eq!(scrolled, PointF::new(0.0, 230.0));
+    // The row is at 70..100 in its scroller then, which is 1.25 times as large at 500 in the
+    // page: at 587.5..625 there, it ends in the page's view, 300 high, when 325 are scrolled.
+    assert_eq!(page.scroll_offset(), PointF::new(0.0, 325.0));
+    assert_eq!(at, RectI::new(0, 262, 125, 38));
+}
+
+/// A scroller 100 by 100 of a box of twenty rows 30 high, which `inside` makes something of.
+fn rows_through(inside: impl FnOnce(Div) -> Div + 'static, scroller: NodeRef, row: NodeRef) -> Ui {
+    shown(move || {
+        div().size_full().child(
+            div()
+                .w(100.0)
+                .h(100.0)
+                .overflow_y_scroll()
+                .node_ref(scroller)
+                .child(inside(div().children(rows(row, 10, 30.0)))),
+        )
+    })
+}
+
+#[test]
+fn scrolling_into_view_through_scales_in_a_scroller_rounds_out_once() {
+    let (scroller, row) = (node_ref(), node_ref());
+    let scaled = |d: Div| d.scale(1.25_f32).transform_origin(0.0, 0.0);
+    let mut ui = rows_through(move |rows| scaled(div()).child(scaled(rows)), scroller, row);
+    // 1.25 times 1.25 puts the row at 468.75..515.625, which ends in the view when 416 are
+    // scrolled. A box rounded out to whole pixels around one rounded out around the row would
+    // end at 517.
+    let (scrolled, _) = scroll_to_row(&mut ui, scroller, row);
+    assert_eq!(scrolled, PointF::new(0.0, 416.0));
+}
+
+#[test]
+fn scrolling_into_view_through_turns_in_a_scroller_rounds_out_once() {
+    let (scroller, row) = (node_ref(), node_ref());
+    let turned = |d: Div, by: f32| d.rotate(by).transform_origin(0.0, 0.0);
+    // Turned one way and back, the row is where it would be unturned, but a box around a box
+    // around it would be much larger.
+    let mut ui = rows_through(
+        move |rows| turned(div(), 45.0).child(turned(rows, -45.0)),
+        scroller,
+        row,
+    );
+    let (scrolled, _) = scroll_to_row(&mut ui, scroller, row);
+    assert_eq!(scrolled, PointF::new(0.0, 230.0));
+}
+
+#[test]
+fn scrolling_into_view_through_a_move_between_pixels_scrolls_no_further_than_it_must() {
+    let (scroller, row) = (node_ref(), node_ref());
+    // Row 9 is at 90..100, the bottom of the view, which is half a pixel down: 90.5..100.5.
+    let mut ui = rows_in(|d| d.translate(0.0, 0.5), scroller, row, 9, 10.0);
+    let before = row.rect().unwrap();
+    assert_eq!(before, RectI::new(0, 90, 100, 11));
+    row.scroll_into_view();
+    frame(&mut ui);
+    assert_eq!(row.rect().unwrap(), before, "it shows already");
+}
+
+#[test]
+fn scrolling_into_view_through_a_move_between_pixels_scrolls_to_the_end() {
+    let (scroller, row) = (node_ref(), node_ref());
+    // Row 19 ends the content, 200 high. The view, 100 high, is half a pixel down, and rounded out
+    // to whole pixels in the window it is 101 high, but it scrolls 100 at most.
+    let mut ui = rows_in(|d| d.translate(0.0, 0.5), scroller, row, 19, 10.0);
+    let (scrolled, at) = scroll_to_row(&mut ui, scroller, row);
+    assert_eq!(scrolled, PointF::new(0.0, 100.0));
+    // At 90.5..100.5 in the window, to the bottom of the view.
+    assert_eq!(at, RectI::new(0, 90, 100, 11));
+    assert_eq!(at.bottom(), scroller.rect().unwrap().bottom());
+}
+
+#[test]
+fn scrolling_into_view_through_a_move_between_pixels_at_1_25_scrolls_to_the_end() {
+    let (scroller, row) = (node_ref(), node_ref());
+    let mut ui = rows_in(|d| d.translate(0.0, 2.0), scroller, row, 19, 10.0);
+    window_at(&mut ui, 300, 300, Scale(150));
+    frame(&mut ui);
+    // The move is 2.5 pixels then, the rows 13 high, the content 260 and the view 125, 126 in the
+    // window: it scrolls 135 at most, 108 in logical pixels.
+    let (scrolled, at) = scroll_to_row(&mut ui, scroller, row);
+    assert_eq!(scrolled, PointF::new(0.0, 108.0));
+    // At 114.5..127.5 in the window, to the bottom of the view.
+    assert_eq!(at, RectI::new(0, 114, 125, 14));
+    assert_eq!(at.bottom(), scroller.rect().unwrap().bottom());
+}
+
+#[test]
+fn scrolling_sideways_into_view_through_a_move_between_pixels_scrolls_to_the_end() {
+    let (scroller, column) = (node_ref(), node_ref());
+    // The same sideways: column 19 ends the content, 200 wide, in a view half a pixel along.
+    let mut ui = shown(move || {
+        div().size_full().child(
+            div()
+                .translate(0.5, 0.0)
+                .child(columns_of(scroller, column, 19, 10.0)),
+        )
+    });
+    let (scrolled, at) = scroll_to_row(&mut ui, scroller, column);
+    assert_eq!(scrolled, PointF::new(100.0, 0.0));
+    // At 90.5..100.5 in the window, to the right edge of the view.
+    assert_eq!(at, RectI::new(90, 0, 11, 30));
+    assert_eq!(at.right(), scroller.rect().unwrap().right());
 }
 
 #[test]

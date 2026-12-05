@@ -6,11 +6,11 @@
 use crate::animation::RunningTransition;
 use crate::geometry::{Affine, PointI, RectI, Scale, SizeI};
 use crate::scene::Clip;
-use crate::text::{ShapeStyle, TextSystem};
+use crate::text::{Ellipsis, ShapeStyle, TextSystem};
 use crate::tree::{Document, Node, NodeId, NodeKind, PopupSurface};
 use anti_webui_style::{
     ANIMATED_FIELDS, AlignContent, AlignItems, ComputedStyle, ContentVisibility, Display, Edges,
-    FlexWrap, JustifyContent, Length, Overflow, Position, Sheet, WhiteSpace,
+    FlexWrap, JustifyContent, Length, Overflow, Position, Sheet, TextOverflow, WhiteSpace,
 };
 use std::collections::BinaryHeap;
 use std::time::Instant;
@@ -290,6 +290,7 @@ fn same_layout(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         && a.letter_spacing == b.letter_spacing
         && a.text_align == b.text_align
         && a.white_space == b.white_space
+        && a.text_overflow == b.text_overflow
         && a.content_visibility == b.content_visibility
         && a.contain_intrinsic_width == b.contain_intrinsic_width
         && a.contain_intrinsic_height == b.contain_intrinsic_height
@@ -1845,6 +1846,7 @@ impl Engine<'_> {
         let style = ShapeStyle::from_computed(&node.computed, scale);
         let align = node.computed.text_align;
         let wraps = node.computed.white_space == WhiteSpace::PreWrap;
+        let ellipsis = !wraps && node.computed.text_overflow == TextOverflow::Ellipsis;
         let NodeKind::Text(data) = &mut node.kind else {
             unreachable!()
         };
@@ -1900,6 +1902,8 @@ impl Engine<'_> {
                         data.layout.break_lines(Some(a.max(0)));
                         data.layout.size().width.min(a.max(0))
                     }
+                    // What ends in "…" is no wider than its room either.
+                    Some(a) if a < max && ellipsis => a.max(0),
                     _ => max,
                 }
             }
@@ -1908,6 +1912,12 @@ impl Engine<'_> {
         let height = data.layout.size().height;
         if perform {
             data.layout.set_final(width, align);
+            let last = data.ellipsis.take();
+            data.ellipsis = if ellipsis {
+                Ellipsis::of(self.ts, &data.layout, width, &style, last)
+            } else {
+                None
+            };
             node.rect.width = width;
             node.rect.height = height;
             if !boxes.is_empty() {
@@ -1930,6 +1940,7 @@ impl Engine<'_> {
         };
         let c = &node.computed;
         let wraps = c.white_space == WhiteSpace::PreWrap;
+        let ellipsis = !wraps && c.text_overflow == TextOverflow::Ellipsis;
         let key: LetterKey = (
             c.font_family.clone(),
             c.font_size,
@@ -1970,8 +1981,10 @@ impl Engine<'_> {
             widest = widest.max(width);
             lines += room.map_or(1, |r| ((width / r).ceil() as usize).max(1));
         }
-        let width = w.unwrap_or(match limit {
-            Some(a) if widest > a => a as i32,
+        let width = w.unwrap_or(match (limit, avail_w) {
+            (Some(a), _) if widest > a => a as i32,
+            // What ends in "…" is no wider than its room, as when it is shaped.
+            (None, Some(a)) if ellipsis && widest > a as f32 => a.max(0),
             _ => widest.ceil() as i32,
         });
         SizeI::new(width, (lines as f32 * average.line).ceil() as i32)
@@ -2018,6 +2031,7 @@ impl Engine<'_> {
         let node = &mut self.doc.nodes[id];
         let style = ShapeStyle::from_computed(&node.computed, scale);
         let align = node.computed.text_align;
+        let overflow = node.computed.text_overflow;
         let edit = node.edit_mut().unwrap();
         let multiline = edit.multiline;
         let default_w = scale.px(if multiline { 240.0 } else { 160.0 });
@@ -2036,6 +2050,13 @@ impl Engine<'_> {
             edit.align(width, align);
             edit.content_size = content;
             edit.final_layout = Some((width, align));
+            let last = edit.ellipsis.take();
+            edit.ellipsis =
+                if !multiline && overflow == TextOverflow::Ellipsis && content.width > width {
+                    Ellipsis::of(self.ts, &edit.layout, width, &style, last)
+                } else {
+                    None
+                };
         } else if multiline
             && let Some((fw, fa)) = edit.final_layout
             && fw != width

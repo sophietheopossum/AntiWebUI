@@ -432,6 +432,18 @@ pub enum WhiteSpace {
     Pre,
 }
 
+/// What a line of text too long for its box shows at its end (CSS `text-overflow`). See
+/// `docs/design/04-text.md`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TextOverflow {
+    /// It is cut where what is around it cuts it, as before.
+    #[default]
+    Clip,
+    /// It ends in "…" inside its box: a line of text that does not wrap (`whitespace_nowrap`),
+    /// and a single-line input while it shows no caret and is not scrolled.
+    Ellipsis,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum FontStyle {
     #[default]

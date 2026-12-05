@@ -205,6 +205,8 @@ define_style! {
     letter_spacing: f32 = 0.0, inherited;
     text_align: TextAlign = TextAlign::Start, inherited;
     white_space: WhiteSpace = WhiteSpace::PreWrap, inherited;
+    /// Inherited, unlike CSS's, so that it reaches the `text` in the box it is set on.
+    text_overflow: TextOverflow = TextOverflow::Clip, inherited;
     underline: bool = false, inherited;
     strikethrough: bool = false, inherited;
     /// The first is on top. See `docs/design/04-text.md`. Shared, as what every node under one

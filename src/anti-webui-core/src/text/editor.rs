@@ -1409,6 +1409,7 @@ fn text_node(text: String) -> Node {
         in_svg: false,
         rich: None,
         row: None,
+        ellipsis: None,
     }))
 }
 

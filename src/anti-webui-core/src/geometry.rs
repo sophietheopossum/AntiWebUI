@@ -250,24 +250,12 @@ impl Affine {
         }
         let (x0, y0) = (r.x as f64, r.y as f64);
         let (x1, y1) = (r.right() as f64, r.bottom() as f64);
-        let corners = [
+        RectI::around([
             self.apply(x0, y0),
             self.apply(x1, y0),
             self.apply(x0, y1),
             self.apply(x1, y1),
-        ];
-        let (mut left, mut top) = corners[0];
-        let (mut right, mut bottom) = corners[0];
-        for (x, y) in &corners[1..] {
-            left = left.min(*x);
-            right = right.max(*x);
-            top = top.min(*y);
-            bottom = bottom.max(*y);
-        }
-        let limit = |v: f64| v.clamp(-(1 << 28) as f64, (1 << 28) as f64);
-        let (left, top) = (limit(left).floor() as i32, limit(top).floor() as i32);
-        let (right, bottom) = (limit(right).ceil() as i32, limit(bottom).ceil() as i32);
-        RectI::new(left, top, right - left, bottom - top)
+        ])
     }
 }
 
@@ -292,6 +280,22 @@ impl RectI {
 
     /// A rectangle that contains everything; used as "no clip".
     pub const INFINITE: RectI = RectI::new(-(1 << 28), -(1 << 28), 1 << 29, 1 << 29);
+
+    /// The smallest whole rectangle around four corners, kept within `INFINITE`.
+    pub(crate) fn around(corners: [(f64, f64); 4]) -> RectI {
+        let (mut left, mut top) = corners[0];
+        let (mut right, mut bottom) = corners[0];
+        for (x, y) in &corners[1..] {
+            left = left.min(*x);
+            right = right.max(*x);
+            top = top.min(*y);
+            bottom = bottom.max(*y);
+        }
+        let limit = |v: f64| v.clamp(-(1 << 28) as f64, (1 << 28) as f64);
+        let (left, top) = (limit(left).floor() as i32, limit(top).floor() as i32);
+        let (right, bottom) = (limit(right).ceil() as i32, limit(bottom).ceil() as i32);
+        RectI::new(left, top, right - left, bottom - top)
+    }
 
     pub fn right(&self) -> i32 {
         self.x + self.width

@@ -248,6 +248,11 @@ pub trait Styled: Sized {
         underline => underline = true;
         strikethrough => strikethrough = true;
         whitespace_nowrap => white_space = WhiteSpace::Pre;
+        /// CSS `text-overflow: ellipsis`: a line too long for its box ends in "…" inside it.
+        /// For text that does not wrap and for single-line inputs; see `TextOverflow`.
+        text_ellipsis => text_overflow = TextOverflow::Ellipsis;
+        /// CSS `text-overflow: clip`, the default: undoes an inherited `text_ellipsis`.
+        text_clip => text_overflow = TextOverflow::Clip;
         select_none => user_select = UserSelect::None;
         select_text => user_select = UserSelect::Text;
         pointer_events_none => pointer_events = false;

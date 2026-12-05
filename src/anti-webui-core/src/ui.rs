@@ -23,7 +23,9 @@ use crate::text::selection::{self, Granularity};
 use crate::text::with_text;
 use crate::tree::{Document, Handler, Node, NodeId, NodeKind, popup_id, popup_node, with_doc};
 use crate::view::IntoView;
-use anti_webui_style::{AlignItems, Display, FlexDirection, Overflow, Style, UserSelect};
+use anti_webui_style::{
+    AlignItems, Display, FlexDirection, Overflow, Style, TextOverflow, UserSelect,
+};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -846,6 +848,7 @@ impl Ui {
             WindowEvent::PointerLeft => {
                 self.end_scroll_gesture();
                 self.pointer = None;
+                with_doc(|d| d.state.pointer = None);
                 if self.press.is_none() && self.drag.is_none() {
                     self.set_hovered(Vec::new());
                 }
@@ -859,6 +862,7 @@ impl Ui {
             } => {
                 self.modifiers = modifiers;
                 self.pointer = Some(position);
+                with_doc(|d| d.state.pointer = Some(position));
                 if pressed {
                     self.end_scroll_gesture();
                     self.pointer_down(position, button, time);
@@ -1063,6 +1067,7 @@ impl Ui {
 
     pub(crate) fn pointer_moved(&mut self, p: PointF) {
         self.pointer = Some(p);
+        with_doc(|d| d.state.pointer = Some(p));
         if self.drag_moved(p) {
             return;
         }
@@ -1705,8 +1710,13 @@ impl Ui {
                 e.caret_epoch = Instant::now();
                 e.scroll_to_caret = true;
             }
-            if let Some(e) = prev.and_then(|id| d.get_mut(id)).and_then(Node::edit_mut) {
-                e.preedit = None;
+            if let Some(n) = prev.and_then(|id| d.get_mut(id)) {
+                let rests = rests_at_start(n);
+                if let Some(e) = n.edit_mut() {
+                    e.preedit = None;
+                    // Back to its start, where its "…" is (`scroll_carets_into_view`).
+                    e.scroll_to_caret |= rests;
+                }
             }
             if let Some(e) = next.and_then(|id| d.get_mut(id)).and_then(Node::editor_mut) {
                 e.caret_epoch = Instant::now();
@@ -2682,13 +2692,27 @@ fn scrollbar_drag(doc: &mut Document, id: NodeId, vertical: bool, grab: f32, p: 
 
 /// Scrolls the ancestors of `id` until it is in view, as far as they can.
 fn scroll_into_view(doc: &mut Document, id: NodeId) {
-    if let Some(rect) = doc.window_rect(id) {
+    if let Some(rect) = doc.get(id).map(|n| n.abs) {
         scroll_rect_into_view(doc, id, rect);
     }
 }
 
-/// Scrolls what `id` is in so that `rect`, in window coordinates, shows.
-fn scroll_rect_into_view(doc: &mut Document, id: NodeId, mut rect: RectI) {
+/// Scrolls what `id` is in so that `rect`, in the coordinates of `id`'s box, shows.
+fn scroll_rect_into_view(doc: &mut Document, id: NodeId, rect: RectI) {
+    let Some(n) = doc.nodes.get(id) else {
+        return;
+    };
+    // Scrolling counts in each scroller's own pixels. Through moves alone those are the window's,
+    // and the rectangle is worked with there. Through a transform that scales or turns, like a
+    // menu that grows as it opens, they are not, and a rectangle rounded out to whole pixels at
+    // each step would come out a pixel or more too large. So then its corners are taken out
+    // unrounded to the coordinates each scroller's box is in, and rounded out only there.
+    let mut corners = (!doc.only_moves(n)).then(|| {
+        let (x0, y0) = (rect.x as f64, rect.y as f64);
+        let (x1, y1) = (rect.right() as f64, rect.bottom() as f64);
+        ([(x0, y0), (x1, y0), (x0, y1), (x1, y1)], n.space)
+    });
+    let mut rect = doc.rect_to_window(n, rect);
     let ancestors = doc.ancestors(id);
     for &a in &ancestors[1..] {
         let Some(n) = doc.nodes.get(a) else {
@@ -2697,8 +2721,23 @@ fn scroll_rect_into_view(doc: &mut Document, id: NodeId, mut rect: RectI) {
         if n.is_popup() {
             return;
         }
-        let pad = doc.rect_to_window(n, n.padding_abs());
         let (c, content) = (&n.computed, n.content_size);
+        if c.overflow_x != Overflow::Scroll && c.overflow_y != Overflow::Scroll {
+            continue;
+        }
+        let (rect_in, pad) = match &mut corners {
+            Some((points, space)) => {
+                // Not on the way out to the window, as when what `id` is in is on all of the
+                // screen.
+                let Some(m) = doc.matrix_out(*space, n.space) else {
+                    return;
+                };
+                *points = points.map(|(x, y)| m.apply(x, y));
+                *space = n.space;
+                (whole_bounds(points), n.padding_abs())
+            }
+            None => (rect, doc.rect_to_window(n, n.padding_abs())),
+        };
         let wanted = |lo: i32, hi: i32, view_lo: i32, view_hi: i32| {
             if lo < view_lo {
                 lo - view_lo
@@ -2709,20 +2748,40 @@ fn scroll_rect_into_view(doc: &mut Document, id: NodeId, mut rect: RectI) {
             }
         };
         let mut scroll = n.scroll;
+        // How far it can scroll counts in its own pixels too: rounded out to the window's, its
+        // view is a pixel larger when a move leaves it between them.
+        let view = n.padding_abs();
         if c.overflow_y == Overflow::Scroll {
-            let d = wanted(rect.y, rect.bottom(), pad.y, pad.bottom());
-            scroll.y = (scroll.y + d).clamp(0, (content.height - pad.height).max(0));
+            let d = wanted(rect_in.y, rect_in.bottom(), pad.y, pad.bottom());
+            scroll.y = (scroll.y + d).clamp(0, (content.height - view.height).max(0));
         }
         if c.overflow_x == Overflow::Scroll {
-            let d = wanted(rect.x, rect.right(), pad.x, pad.right());
-            scroll.x = (scroll.x + d).clamp(0, (content.width - pad.width).max(0));
+            let d = wanted(rect_in.x, rect_in.right(), pad.x, pad.right());
+            scroll.x = (scroll.x + d).clamp(0, (content.width - view.width).max(0));
         }
         if scroll != n.scroll {
-            rect = rect.translate(n.scroll.x - scroll.x, n.scroll.y - scroll.y);
+            let (dx, dy) = (n.scroll.x - scroll.x, n.scroll.y - scroll.y);
+            match &mut corners {
+                // In the scroller's own pixels, as what is in it moves.
+                Some((points, _)) => {
+                    *points = points.map(|(x, y)| (x + f64::from(dx), y + f64::from(dy)));
+                }
+                None => rect = rect.translate(dx, dy),
+            }
             doc.nodes[a].scroll = scroll;
             doc.mark_scrolled(a);
         }
     }
+}
+
+/// The smallest whole rectangle around four corners. What is a hair from a whole pixel is on it:
+/// the arithmetic of transforms leaves rounding errors.
+fn whole_bounds(corners: &[(f64, f64); 4]) -> RectI {
+    let snap = |v: f64| {
+        let whole = v.round();
+        if (v - whole).abs() < 1e-6 { whole } else { v }
+    };
+    RectI::around(corners.map(|(x, y)| (snap(x), snap(y))))
 }
 
 /// The menus on the screen or about to be, except `inside` and those it is attached to. What
@@ -2862,8 +2921,18 @@ fn place_in_window(
     )
 }
 
-/// Adjusts the internal scroll of edits so their caret stays visible.
+/// Whether `n` is a one-line input that ends in "…" (`text_ellipsis`), which shows its start
+/// while it doesn't have the focus.
+fn rests_at_start(n: &Node) -> bool {
+    n.computed.text_overflow == TextOverflow::Ellipsis && n.edit().is_some_and(|e| !e.multiline)
+}
+
+/// Adjusts the internal scroll of edits so their caret stays visible. A one-line input that ends
+/// in "…" and doesn't have the focus goes back to its start instead, where the mark is drawn
+/// (paint.rs, `edit`): Tab selects all of it and scrolls to its end, and a value set while it
+/// isn't focused keeps its caret where it was.
 fn scroll_carets_into_view(doc: &mut Document) {
+    let focused = doc.state.focused;
     let ids: Vec<NodeId> = doc
         .edits
         .iter()
@@ -2880,8 +2949,16 @@ fn scroll_carets_into_view(doc: &mut Document) {
     for id in ids {
         let n = doc.nodes.get_mut(id).unwrap();
         let view = n.content_abs();
+        let rests = focused != Some(id) && rests_at_start(n);
         let e = n.edit_mut().unwrap();
         e.scroll_to_caret = false;
+        if rests {
+            if e.scroll != PointI::default() {
+                e.scroll = PointI::default();
+                moved = true;
+            }
+            continue;
+        }
         let caret = e.caret_rect(cw);
         let mut s = e.scroll;
         if caret.x - s.x < 0 {
@@ -2942,9 +3019,10 @@ fn scroll_editor_carets_into_view(doc: &mut Document) {
         };
         match crate::text::editor::caret_rect(doc, id, width) {
             Some(caret) => {
-                let Some(n) = doc.get(row) else { continue };
-                let rect = doc.rect_to_window(n, caret);
-                scroll_rect_into_view(doc, row, rect);
+                if doc.get(row).is_none() {
+                    continue;
+                }
+                scroll_rect_into_view(doc, row, caret);
             }
             None => doc.pending_scroll.push(div),
         }
