@@ -105,6 +105,7 @@ pub struct MenuStyle {
     vibrant: bool,
     placement: Placement,
     anchor: Option<NodeRef>,
+    at: Option<Signal<Option<RectI>>>,
     match_width: bool,
     max_height: Option<f32>,
     on_selected: bool,
@@ -130,6 +131,14 @@ impl MenuStyle {
 
     pub fn anchor(mut self, anchor: NodeRef) -> Self {
         self.anchor = Some(anchor);
+        self
+    }
+
+    /// Hangs from the rectangle in `at` as it is when the menu opens, in window physical pixels,
+    /// rather than from what it is a child of or from `anchor`: where the pointer was pressed,
+    /// for a context menu.
+    pub fn at(mut self, at: Signal<Option<RectI>>) -> Self {
+        self.at = Some(at);
         self
     }
 
@@ -223,6 +232,9 @@ pub(super) fn rebuilt_menu(
         .not_modal();
     if let Some(anchor) = style.anchor {
         options = options.anchor(anchor);
+    }
+    if let Some(at) = style.at {
+        options = options.at(at);
     }
     if style.match_width {
         options = options.match_anchor_width();

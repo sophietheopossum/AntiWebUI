@@ -253,6 +253,46 @@ fn escape_closes_a_menu() {
 }
 
 #[test]
+fn a_menu_can_hang_from_a_point() {
+    // A box of 100 by 40 at 20, 30, which the menu is a child of; the point is elsewhere.
+    let at = signal(None::<anti_webui::core::geometry::RectI>);
+    let open = signal(false);
+    let mut ui = start_ui(move || {
+        div().size_full().pl(20.0_f32).pt(30.0_f32).child(
+            div().w(100.0).h(40.0).child(styled_menu(
+                move || open.get(),
+                move || open.set(false),
+                vec![vec![menu_item("One")]],
+                MenuStyle::new().at(at),
+            )),
+        )
+    });
+    settle(&mut ui);
+    let point = anti_webui::core::geometry::RectI::new(240, 180, 1, 1);
+    at.set(Some(point));
+    open.set(true);
+    let shown = popups_shown(&mut ui);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].anchor, point);
+    // Without it, it hangs from the box.
+    let mut ui = start_ui(move || {
+        div().size_full().pl(20.0_f32).pt(30.0_f32).child(
+            div().w(100.0).h(40.0).child(styled_menu(
+                || true,
+                || {},
+                vec![vec![menu_item("One")]],
+                MenuStyle::new(),
+            )),
+        )
+    });
+    let shown = popups_shown(&mut ui);
+    assert_eq!(
+        shown[0].anchor,
+        anti_webui::core::geometry::RectI::new(20, 30, 100, 40)
+    );
+}
+
+#[test]
 fn a_fab_menu_opens_from_the_item_closest_to_it() {
     let open = signal(false);
     let chosen = signal(0);
