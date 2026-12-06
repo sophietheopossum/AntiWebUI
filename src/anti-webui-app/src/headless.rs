@@ -4,13 +4,22 @@
 //! [`render_rgba`], [`render_settled_rgba`] (events fed to it first) or [`render_with_popups_rgba`]
 //! (its popups drawn too), and a picture of a chosen point of an animation with
 //! [`render_driven_rgba`], whose `drive` runs the frames that reach it.
+//!
+//! For tests, it also reads what a frame paints, over [`placed`]: its boxes ([`quads`],
+//! [`filled`]) and its runs of text ([`glyph_runs`], [`placed_glyph_runs`], [`first_glyphs`],
+//! [`spread`]). And it drives a `Ui` with no window and no GPU ([`first_layout`], [`first_frame`],
+//! [`press_key`], [`popups_shown`]), and a thread with no window loop ([`pump_until`],
+//! [`start_root_with`]).
 
 use anti_webui_core::Ui;
-use anti_webui_core::event::WindowEvent;
+use anti_webui_core::channel::pump;
+use anti_webui_core::event::{Key, KeyEvent, Modifiers, NamedKey, WindowEvent};
 use anti_webui_core::geometry::{Affine, PointI, RectI, Scale, SizeI};
 use anti_webui_core::platform::{Placement, PlatformRequest, PopupParams};
-use anti_webui_core::scene::{Clip, Layer, Primitive};
+use anti_webui_core::scene::{Clip, GlyphRun, Layer, Primitive, Quad, Scene};
+use anti_webui_core::style::Color;
 use anti_webui_core::view::IntoView;
+use anti_webui_core::window::{WindowId, current_window, start_root};
 use anti_webui_wgpu::{Gpu, Renderer};
 use std::path::Path;
 use std::sync::Arc;
@@ -268,6 +277,199 @@ pub fn render_png<V: IntoView>(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let pixels = render_rgba(width, height, scale, view)?;
     write_png(path, width, height, &pixels)
+}
+
+/// Every primitive of `scene` and of the layers in it, in the order they are painted, each with
+/// where the content it is in has its origin in the window, in physical pixels: the origins of the
+/// layers around it added up, and (0, 0) for the scene's own. A layer comes before what it holds.
+///
+/// For tests that look for what a frame paints, and where. Of a layer only its origin counts: its
+/// transform, clip, bounds, opacity and filter are left out, so what a layer moves, scales, fades
+/// or cuts off is found where it was laid out, and whole.
+pub fn placed(scene: &Scene) -> Vec<(&Primitive, PointI)> {
+    fn walk<'a>(scene: &'a Scene, at: PointI, all: &mut Vec<(&'a Primitive, PointI)>) {
+        for p in &scene.primitives {
+            all.push((p, at));
+            if let Primitive::Layer(l) = p {
+                let inside = PointI::new(at.x + l.origin.x, at.y + l.origin.y);
+                walk(&l.content, inside, all);
+            }
+        }
+    }
+    let mut all = Vec::new();
+    walk(scene, PointI::new(0, 0), &mut all);
+    all
+}
+
+/// The boxes of `scene` and of the layers in it, each where it is in the window: moved by the
+/// origins of the layers it is in, and by nothing else of theirs ([`placed`]).
+pub fn quads(scene: &Scene) -> Vec<Quad> {
+    placed(scene)
+        .into_iter()
+        .filter_map(|(p, at)| match p {
+            Primitive::Quad(q) => {
+                let mut q = q.clone();
+                q.rect = q.rect.translate(at.x, at.y);
+                Some(q)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Where the boxes of [`quads`] that are filled with `color`, as it is painted
+/// ([`Color::snapped`]), are in the window, leaving out those of no size.
+pub fn filled(scene: &Scene, color: Color) -> Vec<RectI> {
+    let color = color.snapped();
+    quads(scene)
+        .into_iter()
+        .filter(|q| q.background == color && !q.rect.is_empty())
+        .map(|q| q.rect)
+        .collect()
+}
+
+/// The runs of text of `scene` and of the layers in it, in the order they are painted, each where
+/// it is in its own layer: a run in a scrolled layer is where it is in that layer, not in the
+/// window. For what a run says and how it is drawn.
+pub fn glyph_runs(scene: &Scene) -> Vec<GlyphRun> {
+    placed(scene)
+        .into_iter()
+        .filter_map(|(p, _)| match p {
+            Primitive::Glyphs(g) => Some(g.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The runs of [`glyph_runs`] with every glyph where it is in the window: moved by the origins of
+/// the layers it is in, and by nothing else of theirs ([`placed`]).
+pub fn placed_glyph_runs(scene: &Scene) -> Vec<GlyphRun> {
+    placed(scene)
+        .into_iter()
+        .filter_map(|(p, at)| match p {
+            Primitive::Glyphs(g) => {
+                let mut g = g.clone();
+                for glyph in &mut g.glyphs {
+                    glyph.x += at.x as f32;
+                    glyph.y += at.y as f32;
+                }
+                Some(g)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The runs of [`glyph_runs`], each with where its first glyph starts in the window, across and
+/// down, and (0, 0) moved as a glyph would be for a run with none. The origins of the layers it is
+/// in are added to that one at a time, the innermost first, and nothing else of theirs
+/// ([`placed`]). The glyphs themselves are left where they are in their layer.
+pub fn first_glyphs(scene: &Scene) -> Vec<(GlyphRun, f32, f32)> {
+    let mut all = Vec::new();
+    for p in &scene.primitives {
+        match p {
+            Primitive::Glyphs(g) => {
+                let (x, y) = g
+                    .glyphs
+                    .first()
+                    .map_or((0.0, 0.0), |first| (first.x, first.y));
+                all.push((g.clone(), x, y));
+            }
+            Primitive::Layer(l) => all.extend(
+                first_glyphs(&l.content)
+                    .into_iter()
+                    .map(|(g, x, y)| (g, x + l.origin.x as f32, y + l.origin.y as f32)),
+            ),
+            _ => {}
+        }
+    }
+    all
+}
+
+/// How unevenly the letters of `run` are set: the widest step from one glyph to the next, less
+/// the narrowest. Nothing in a monospace font, and pixels in a proportional one. A run of fewer
+/// than five glyphs is too short to tell, and fails the test that asks.
+pub fn spread(run: &GlyphRun) -> f32 {
+    let steps: Vec<f32> = run.glyphs.windows(2).map(|g| g[1].x - g[0].x).collect();
+    assert!(steps.len() > 3, "{} glyphs", run.glyphs.len());
+    let widest = steps.iter().copied().fold(f32::MIN, f32::max);
+    let narrowest = steps.iter().copied().fold(f32::MAX, f32::min);
+    widest - narrowest
+}
+
+/// Gives the window of `ui` its size, in physical pixels, its scale and the keyboard, and lays it
+/// out: what a platform does before a window's first frame. [`first_frame`] goes on to that frame.
+pub fn first_layout(ui: &mut Ui, size: SizeI, scale: Scale) {
+    ui.handle_event(WindowEvent::Resized { size, scale });
+    ui.handle_event(WindowEvent::Focused(true));
+    ui.update();
+}
+
+/// [`first_layout`], and then what a window does before its first frame is drawn: what moves is
+/// brought to now, which runs the callbacks that asked for a frame, and the window is updated
+/// again.
+pub fn first_frame(ui: &mut Ui, size: SizeI, scale: Scale) {
+    first_layout(ui, size, scale);
+    ui.animate(Instant::now());
+    ui.update();
+}
+
+/// Presses `key` and lets it go, with no modifier and no text, then updates `ui` once.
+pub fn press_key(ui: &mut Ui, key: NamedKey) {
+    for pressed in [true, false] {
+        ui.handle_event(WindowEvent::Key(KeyEvent {
+            key: Key::Named(key),
+            text: None,
+            modifiers: Modifiers::default(),
+            pressed,
+            repeat: false,
+        }));
+    }
+    ui.update();
+}
+
+/// Updates `ui` and gives the popups it asked to show since its requests were last taken. Every
+/// other request taken with them is dropped, a popup's new place among them.
+pub fn popups_shown(ui: &mut Ui) -> Vec<PopupParams> {
+    ui.update();
+    ui.take_requests()
+        .into_iter()
+        .filter_map(|r| match r {
+            PlatformRequest::ShowPopup(p) => Some(p),
+            _ => None,
+        })
+        .collect()
+}
+
+/// How long [`pump_until`] waits before it fails its test.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// Lets what other threads sent this one through its channels arrive (the core's
+/// `channel::pump`), then asks `done`, and again every 2 ms until it says yes. The test fails,
+/// naming `what`, if that takes ten seconds. For a test with no window loop: only the channels
+/// run, and no timer fires.
+pub fn pump_until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        pump();
+        if done() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "waited ten seconds for {what}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Starts a root as the toolkit's `run_shell` starts one, on the window this runs in: an owner
+/// with no surface that keeps what is made in it until it is stopped (`window::stop_root`). Runs
+/// `make` in it, and gives what that made and the root. For a test of what a shell's root starts,
+/// with no window loop.
+pub fn start_root_with<T>(make: impl FnOnce() -> T) -> (T, WindowId) {
+    let handle = current_window();
+    let root = handle.id();
+    let mut made = None;
+    start_root(handle, Box::new(|| made = Some(make())));
+    (made.expect("the root ran"), root)
 }
 
 #[cfg(test)]
@@ -641,5 +843,277 @@ mod tests {
             "{:?} of frames",
             now - start
         );
+    }
+
+    /// A box at `rect` filled with `background`, in no clip.
+    fn a_box(rect: RectI, background: Color) -> Primitive {
+        Primitive::Quad(Quad {
+            rect,
+            background,
+            border_widths: [0; 4],
+            border_color: background,
+            radii: [0.0; 4],
+            clip: Clip::NONE,
+        })
+    }
+
+    /// A run of glyphs at these places, in a font that is never drawn.
+    fn a_run(at: &[(f32, f32)]) -> GlyphRun {
+        use anti_webui_core::scene::Glyph;
+        GlyphRun {
+            font: anti_webui_core::drawing::static_font(&[], 0),
+            size: 12.0,
+            normalized_coords: Vec::new(),
+            embolden: false,
+            skew: None,
+            color: Color::from_rgb(0xffffff),
+            stroke: 0.0,
+            glyphs: at
+                .iter()
+                .zip(0..)
+                .map(|(&(x, y), id)| Glyph { id, x, y })
+                .collect(),
+            clip: Clip::NONE,
+        }
+    }
+
+    /// `content` in a layer whose content has its origin at `origin`, drawn twice as big, half
+    /// seen and cut to 4 by 4: what the readers here leave out.
+    fn a_layer(origin: PointI, content: Vec<Primitive>) -> Primitive {
+        Primitive::Layer(Layer {
+            key: 1,
+            clip: Clip::from(RectI::new(0, 0, 4, 4)),
+            origin,
+            transform: Affine::scaling(2.0, 2.0),
+            bounds: RectI::INFINITE,
+            opacity: 0.5,
+            content: Arc::new(Scene {
+                primitives: content,
+                ..Scene::default()
+            }),
+            filter: None,
+        })
+    }
+
+    /// Where the glyphs of some runs are.
+    fn glyph_places(runs: &[GlyphRun]) -> Vec<Vec<(f32, f32)>> {
+        runs.iter()
+            .map(|run| run.glyphs.iter().map(|g| (g.x, g.y)).collect())
+            .collect()
+    }
+
+    #[test]
+    fn what_a_frame_paints_is_read_where_its_layers_put_it() {
+        let (red, blue) = (Color::from_rgb(0xff0000), Color::from_rgb(0x0000ff));
+        // A box and a run of the window's own, and a layer at (10, 20) with a box, a run, a run
+        // with no glyph and a layer at (100, 200) in it, with a box of no width and a run.
+        let inner = a_layer(
+            PointI::new(100, 200),
+            vec![
+                a_box(RectI::new(1, 1, 0, 4), red),
+                Primitive::Glyphs(a_run(&[(0.25, 3.0)])),
+            ],
+        );
+        let outer = a_layer(
+            PointI::new(10, 20),
+            vec![
+                a_box(RectI::new(0, 0, 5, 5), red),
+                Primitive::Glyphs(a_run(&[(1.5, 2.0), (3.5, 2.0)])),
+                Primitive::Glyphs(a_run(&[])),
+                inner,
+            ],
+        );
+        let scene = Scene {
+            primitives: vec![
+                a_box(RectI::new(1, 1, 2, 2), red),
+                outer,
+                Primitive::Glyphs(a_run(&[(7.0, 8.0)])),
+                a_box(RectI::new(3, 3, 3, 3), blue),
+            ],
+            ..Scene::default()
+        };
+
+        // In the order they are painted, each layer before what it holds.
+        let kinds: Vec<(&str, PointI)> = placed(&scene)
+            .into_iter()
+            .map(|(p, at)| match p {
+                Primitive::Quad(_) => ("box", at),
+                Primitive::Glyphs(_) => ("run", at),
+                Primitive::Layer(_) => ("layer", at),
+                _ => ("other", at),
+            })
+            .collect();
+        let (window, outside, inside) = (
+            PointI::new(0, 0),
+            PointI::new(10, 20),
+            PointI::new(110, 220),
+        );
+        assert_eq!(
+            kinds,
+            [
+                ("box", window),
+                ("layer", window),
+                ("box", outside),
+                ("run", outside),
+                ("run", outside),
+                ("layer", outside),
+                ("box", inside),
+                ("run", inside),
+                ("run", window),
+                ("box", window),
+            ]
+        );
+
+        // Moved by the layers' origins and by nothing else: not scaled, not cut.
+        let rects: Vec<RectI> = quads(&scene).iter().map(|q| q.rect).collect();
+        assert_eq!(
+            rects,
+            [
+                RectI::new(1, 1, 2, 2),
+                RectI::new(10, 20, 5, 5),
+                RectI::new(111, 221, 0, 4),
+                RectI::new(3, 3, 3, 3),
+            ]
+        );
+        // Those of a colour that have a size.
+        let red_ones = [RectI::new(1, 1, 2, 2), RectI::new(10, 20, 5, 5)];
+        assert_eq!(filled(&scene, red), red_ones);
+        assert_eq!(filled(&scene, blue), [RectI::new(3, 3, 3, 3)]);
+
+        // Each run where it is in its own layer, and then where it is in the window.
+        let in_layers: [Vec<(f32, f32)>; 4] = [
+            vec![(1.5, 2.0), (3.5, 2.0)],
+            vec![],
+            vec![(0.25, 3.0)],
+            vec![(7.0, 8.0)],
+        ];
+        assert_eq!(glyph_places(&glyph_runs(&scene)), in_layers);
+        let in_window: [Vec<(f32, f32)>; 4] = [
+            vec![(11.5, 22.0), (13.5, 22.0)],
+            vec![],
+            vec![(110.25, 223.0)],
+            vec![(7.0, 8.0)],
+        ];
+        assert_eq!(glyph_places(&placed_glyph_runs(&scene)), in_window);
+
+        // Where each run starts in the window, with its glyphs left where they are in its layer.
+        let (runs, starts): (Vec<GlyphRun>, Vec<(f32, f32)>) = first_glyphs(&scene)
+            .into_iter()
+            .map(|(run, x, y)| (run, (x, y)))
+            .unzip();
+        assert_eq!(
+            starts,
+            [(11.5, 22.0), (10.0, 20.0), (110.25, 223.0), (7.0, 8.0)]
+        );
+        assert_eq!(runs, glyph_runs(&scene));
+    }
+
+    #[test]
+    fn letters_set_evenly_have_no_spread_and_letters_set_unevenly_have_some() {
+        let even = a_run(&[0.0, 10.0, 20.0, 30.0, 40.0].map(|x| (x, 0.0)));
+        assert_eq!(spread(&even), 0.0);
+        // Steps of 10, 11, 9 and 10.
+        let uneven = a_run(&[0.0, 10.0, 21.0, 30.0, 40.0].map(|x| (x, 0.0)));
+        assert_eq!(spread(&uneven), 2.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "4 glyphs")]
+    fn a_run_too_short_to_tell_its_spread_fails_the_test() {
+        spread(&a_run(&[0.0, 10.0, 20.0, 30.0].map(|x| (x, 0.0))));
+    }
+
+    /// Before its first frame a window is laid out at its size and scale and has the keyboard,
+    /// and the frame it asked for has not come; after it, it has.
+    #[test]
+    fn a_window_is_laid_out_before_its_first_frame_and_has_had_it_after() {
+        use anti_webui_core::animation::request_frame;
+        use anti_webui_core::prelude::*;
+        use anti_webui_core::tree::with_doc;
+        use std::cell::Cell;
+        use std::rc::Rc;
+        type First = fn(&mut Ui, SizeI, Scale);
+        let firsts: [(First, bool); 2] = [(first_layout, false), (first_frame, true)];
+        for (first, framed) in firsts {
+            let ran = Rc::new(Cell::new(false));
+            let theirs = ran.clone();
+            let mut ui = Ui::new(move || {
+                request_frame(move |_| theirs.set(true));
+                div().size_full().bg(rgb(0xff0000))
+            });
+            first(&mut ui, SizeI::new(150, 60), Scale::from_f64(1.5));
+            assert!(with_doc(|d| d.state.window_focused));
+            assert_eq!(ran.get(), framed);
+            ui.update();
+            let scene = ui.paint(Instant::now());
+            assert_eq!(filled(&scene, rgb(0xff0000)), [RectI::new(0, 0, 150, 60)]);
+        }
+    }
+
+    #[test]
+    fn a_key_is_pressed_and_let_go() {
+        use anti_webui_core::prelude::*;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let heard: Rc<RefCell<Vec<(Key, bool)>>> = Rc::default();
+        let (down, up) = (heard.clone(), heard.clone());
+        let target = node_ref();
+        let mut ui = Ui::new(move || {
+            div()
+                .w(100.0)
+                .h(40.0)
+                .node_ref(target)
+                .focusable()
+                .on_key_down(move |e| down.borrow_mut().push((e.key.clone(), true)))
+                .on_key_up(move |e| up.borrow_mut().push((e.key.clone(), false)))
+        });
+        first_frame(&mut ui, SizeI::new(100, 40), Scale::from_f64(1.0));
+        target.focus();
+        ui.update();
+        press_key(&mut ui, NamedKey::Enter);
+        let enter = Key::Named(NamedKey::Enter);
+        assert_eq!(*heard.borrow(), [(enter.clone(), true), (enter, false)]);
+    }
+
+    #[test]
+    fn the_popups_asked_for_are_given_once() {
+        let mut ui = Ui::new(a_box_with_a_popup);
+        first_frame(&mut ui, SizeI::new(200, 160), Scale::from_f64(1.0));
+        let shown = popups_shown(&mut ui);
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert_eq!(shown[0].placement, Placement::BelowStart);
+        assert!(popups_shown(&mut ui).is_empty(), "taken already");
+    }
+
+    #[test]
+    fn what_another_thread_sent_arrives_once_the_channels_run() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let heard = Rc::new(Cell::new(0));
+        let theirs = heard.clone();
+        let send = anti_webui_core::channel::ui_channel(move |n: u32| theirs.set(theirs.get() + n));
+        std::thread::spawn(move || send.send(3)).join().unwrap();
+        // It has been sent, and waits for this thread to run its channels.
+        assert_eq!(heard.get(), 0);
+        pump_until("the message", || heard.get() == 3);
+    }
+
+    #[test]
+    fn what_a_root_makes_is_kept_until_the_root_is_stopped() {
+        use anti_webui_core::reactive::on_cleanup;
+        use anti_webui_core::window::stop_root;
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let stopped = Rc::new(Cell::new(false));
+        let theirs = stopped.clone();
+        let (made, root) = start_root_with(move || {
+            on_cleanup(move || theirs.set(true));
+            7
+        });
+        assert_eq!(made, 7);
+        assert_eq!(root, current_window().id());
+        assert!(!stopped.get());
+        assert!(stop_root(root));
+        assert!(stopped.get());
     }
 }
