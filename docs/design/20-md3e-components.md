@@ -18,7 +18,7 @@ cargo run --release -p anti-webui-md3e --example showcase [actions|selection|com
 | 移動 | `navigation_bar`、`short_navigation_bar`、`navigation_rail`、`wide_navigation_rail`、`drawer_item`、`tabs`、`styled_tabs`、`top_app_bar`、`top_app_bar_over`、`bottom_app_bar`、`flexible_bottom_app_bar`、`floating_toolbar`、`floating_toolbar_with_fab` |
 | 形 | `shape`、`styled_shape`、`MaterialShape`（[15](15-md3e.md) の「形」） |
 | 部品を作るための部品 | `Ink` |
-| 入力 | `text_field`、`outlined_text_field`、`dropdown_field`、`search_bar`、`menu`、`fab_menu`、`split_button`、`date_picker`、`date_picker_dialog`、`time_picker`、`time_picker_dialog` |
+| 入力 | `text_field`、`outlined_text_field`、`dropdown_field`、`search_bar`、`menu`、`fab_menu`、`split_button`、`date_picker`、`date_picker_dialog`、`date_field`、`time_picker`、`time_picker_dialog` |
 
 スイッチ、チェックボックス、ラジオボタン、スライダー、タブ、ツールチップ、ダイアログとシートは、標準の部品の動き（`switch_with` など）の上に MD3E の見た目を載せている（[33](33-customization.md)）。値は `Binding`（`Signal` をそのまま渡せる）で受け、変更も部品がする。そのほかの部品は、状態を値を読むクロージャで受け、変更はアプリが行う（[19](19-buttons.md) のトグルと同じ）。
 
@@ -127,6 +127,7 @@ set_density(Density::Compact);   // 最初のビューを作る前に一度
 | スイッチ | 52×32、箱 48、枠 2、つまみ 16/24/28、ハロー 40 | 40×24、箱 28、枠 1.5、つまみ 12/16/20、ハロー 32 |
 | フローティングツールバー | 高さ 64、内側 8、丸 | 高さ 44、内側 6、丸。FAB は Standard のまま |
 | ドロワーの項目 | 高さ 56、丸、左 16・右 24、アイコン 24、アイコンと文字の間 12、文字 14 | 高さ 36、丸、左 12・右 16、アイコン 20、間 8、文字 13（`TextStyle::COMPACT_LABEL`） |
+| 日付ピッカー | 幅 360、日のセル 48、選択の円 40、内側 12、月の行 56、ボタン 40、アイコン 24、年 72 × 36、年の内側 24・間 16 | 幅 240、セル 32、円 28、内側 8、月の行 40、ボタン 32、アイコン 20、年 56 × 28、年の内側 12・間 8、文字 `COMPACT_BODY` と `COMPACT_LABEL` |
 
 スライダーは `SliderStyle::new()` の既定値が密度で変わるだけで、`track` や `handle_height` で上書きできる。ほかの部品（チェックボックス、チップ、リストなど）はまだ Standard の寸法のまま。
 
@@ -413,6 +414,10 @@ top_app_bar_over(
 
 `TextFieldStyle::password()` は入力をパスワード用（`ImePurpose::Password`）にし、`•` で伏せる。`on_submit` は Enter で呼ばれる。
 
+`on_input` は打つ・消す・貼るで文字が変わるたびに呼ばれ、コードから値を設定したときは呼ばれない。`on_focus_change` は入力欄がフォーカスを得たとき `true`、失ったとき `false` で呼ばれる。どちらも何度か渡すと、渡した順にすべて呼ばれる。
+
+`complaint(f)` は `f` が何か言っている間、フィールドをエラーの色にして、その言葉を補助の行の場所に出す。補助の行がなければ、言うことがない間は場所を取らない。`complaint_once_entered(f)` は同じだが、打っている間は待つ。Enter を押すかフィールドを離れたときに言葉とエラーの色が出て、また打つと隠れる。打つ前から持っている値はすぐに言う。「1,」が「1,234.50」の途中であるように、打ち終えるまでだけ間違っているもののため。何度か渡すと、言うことのある最初のものが出る。
+
 | 項目 | filled | outlined |
 |---|---|---|
 | 最小の大きさ | 280 × 56 | 280 × 56 |
@@ -499,7 +504,17 @@ fab_menu(icons::ADD, move || open.get(), move || open.update(|o| *o = !*o), item
 
 `DatePickerStyle::cascade(間隔)` は、最初に出たときに曜日と日を左上から斜めの順に `間隔` ずつ遅らせ、拡大しながらフェードインさせる（曜日が列の順、日が行 + 1 + 列の順）。Compose にはない。囲むパネルと一緒に現れるカレンダーのため。遅れはそのセルが初めてレイアウトされたときから数える。作ったときから数えると、新しいウィンドウではコンポジタの configure を待つ間に終わってしまう。移った先の月は普通に出る。
 
-**Compose との違い。** 入力モードと範囲選択はない。月のドラッグはない。月の名前は英語で、週は日曜始まり（ロケールの仕組みがまだない）。`Date::today()` は UTC。
+`DatePickerStyle::today(date)` は今日として印を付ける日を呼び手が渡す（渡さなければ `Date::today()`）。`first_weekday(n)` は週の始まりの曜日（0 が日曜で既定、1 が月曜）。Compact では上の表の寸法になる。
+
+`Date::parse` は d/M/yyyy（日と月は 1〜2 桁、年は 4 桁）と yyyy-mm-dd（ちょうど 4-2-2）を読み、前後の空白は無視する。2026 年 2 月 31 日や 0 年のようなない日は `None`。`DateFormat::Iso`（既定）と `DateFormat::DayMonthYear` は `write(date)` で "2026-12-07" と "7/12/2026" を書く。年はどちらも 4 桁で、`parse` が読み戻せる。
+
+**Compose との違い。** 入力モードと範囲選択はない。月のドラッグはない。月の名前は英語で、週は既定で日曜始まり（ロケールの仕組みがまだない）。`Date::today()` は UTC。
+
+### 日付フィールド
+
+`date_field(value, DateFieldStyle)` は日付を打つ outlined のフィールドで、後ろのカレンダーのボタンが日付ピッカーを開く。ピッカーはダイアログではなくフィールドの下に出る（メニューの種類のポップアップ、上の題なし）。フィールドが見えたまま、ウィンドウを暗くせず、外を押すか Escape で閉じる。カレンダーはフィールドを作ったときの密度で作る。
+
+`value` は打った文字のまま。どちらの形でも打てて（`Date::parse`）、Enter かフィールドを離れたときに、もう一方の形で打った正しい日付を `format(DateFormat)` の形に書き直す。日付でない文字は打ったまま残し、Enter か離れたときに「Not a date」（`invalid_text` で変えられる）とエラーの色で言う（`complaint_once_entered`）。空のフィールドは間違いではない。カレンダーで選んだ日は `format` の形で書かれ、フォーカスはフィールドに戻る。`field(TextFieldStyle)` の後ろのアイコンはカレンダーのボタンに置き換わり、`calendar(DatePickerStyle)` には `no_header()` が付けられる。
 
 ### 時刻ピッカー
 

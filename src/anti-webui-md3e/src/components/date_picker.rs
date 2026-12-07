@@ -14,10 +14,6 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const CELL: f32 = 48.0;
-const DAY: f32 = 40.0;
-const PICKER_WIDTH: f32 = 360.0;
-const GRID_PAD: f32 = 12.0;
 const MONTH_NAMES: [&str; 12] = [
     "January",
     "February",
@@ -33,6 +29,69 @@ const MONTH_NAMES: [&str; 12] = [
     "December",
 ];
 const WEEKDAYS: [&str; 7] = ["S", "M", "T", "W", "T", "F", "S"];
+
+/// The sizes of a date picker of a density: those of Compose, or smaller cells and buttons for a
+/// compact one (`Density::Compact`). The title and the date above the month stay as they are.
+#[derive(Clone, Copy)]
+struct Metrics {
+    /// Of a day and of a day of the week.
+    cell: f32,
+    /// Of the circle of a day.
+    day: f32,
+    /// On each side of the days, and of the row with the month and the arrows.
+    pad: f32,
+    /// Of the row with the month and the arrows.
+    nav: f32,
+    /// Of the arrows and of what says the month, and of the icons of the arrows.
+    nav_button: f32,
+    nav_icon: f32,
+    /// Of a year in the list of years, the room on each side of its rows and between them.
+    year: (f32, f32),
+    year_pad: f32,
+    year_gap: f32,
+    /// What the days, the days of the week and the years say, and what says the month.
+    text: TextStyle,
+    label: TextStyle,
+}
+
+impl Metrics {
+    fn now() -> Self {
+        if crate::density::compact() {
+            Metrics {
+                cell: 32.0,
+                day: 28.0,
+                pad: 8.0,
+                nav: 40.0,
+                nav_button: 32.0,
+                nav_icon: 20.0,
+                year: (56.0, 28.0),
+                year_pad: 12.0,
+                year_gap: 8.0,
+                text: TextStyle::COMPACT_BODY,
+                label: TextStyle::COMPACT_LABEL,
+            }
+        } else {
+            Metrics {
+                cell: 48.0,
+                day: 40.0,
+                pad: 12.0,
+                nav: 56.0,
+                nav_button: 40.0,
+                nav_icon: 24.0,
+                year: (72.0, 36.0),
+                year_pad: 24.0,
+                year_gap: 16.0,
+                text: TextStyle::BODY_LARGE,
+                label: TextStyle::LABEL_LARGE,
+            }
+        }
+    }
+
+    /// Of the picker: seven days and the room on each side of them.
+    fn width(&self) -> f32 {
+        self.cell * 7.0 + self.pad * 2.0
+    }
+}
 
 /// A day of the calendar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -60,6 +119,68 @@ impl Date {
     /// From Sunday as 0 to Saturday as 6.
     pub fn weekday(self) -> u32 {
         (to_days(self) + 4).rem_euclid(7) as u32
+    }
+
+    /// The date `text` says, typed as d/M/yyyy (7/12/2026, or 07/12/2026) or as ISO 8601's
+    /// yyyy-mm-dd (2026-12-07), with spaces around it or not. `None` for anything else, and for a
+    /// day its month does not have, such as 31/2/2026, or a year 0.
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        // A number of so many digits, and nothing else: no sign, no space.
+        let number = |s: &str, digits: std::ops::RangeInclusive<usize>| {
+            if digits.contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()) {
+                s.parse::<u32>().ok()
+            } else {
+                None
+            }
+        };
+        let (year, month, day) = match text.split_once('-') {
+            Some((year, rest)) => {
+                let (month, day) = rest.split_once('-')?;
+                (
+                    number(year, 4..=4)?,
+                    number(month, 2..=2)?,
+                    number(day, 2..=2)?,
+                )
+            }
+            None => {
+                let mut parts = text.split('/');
+                let (day, month, year) = (parts.next()?, parts.next()?, parts.next()?);
+                if parts.next().is_some() {
+                    return None;
+                }
+                (
+                    number(year, 4..=4)?,
+                    number(month, 1..=2)?,
+                    number(day, 1..=2)?,
+                )
+            }
+        };
+        let year = year as i32;
+        let real = year > 0
+            && (1..=12).contains(&month)
+            && (1..=days_in_month(year, month)).contains(&day);
+        real.then_some(Date::new(year, month, day))
+    }
+}
+
+/// How a date is written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DateFormat {
+    /// 2026-12-07: ISO 8601, which sorts as text does.
+    #[default]
+    Iso,
+    /// 7/12/2026: the day and the month without leading zeros, and the year in four digits.
+    DayMonthYear,
+}
+
+impl DateFormat {
+    /// `date` written this way. [`Date::parse`] reads it back.
+    pub fn write(self, date: Date) -> String {
+        match self {
+            DateFormat::Iso => format!("{:04}-{:02}-{:02}", date.year, date.month, date.day),
+            DateFormat::DayMonthYear => format!("{}/{}/{:04}", date.day, date.month, date.year),
+        }
     }
 }
 
@@ -115,6 +236,8 @@ pub struct DatePickerStyle {
     years: std::ops::RangeInclusive<i32>,
     allowed: Option<Rc<dyn Fn(Date) -> bool>>,
     cascade: Option<Duration>,
+    today: Option<Date>,
+    first_weekday: u32,
 }
 
 impl Default for DatePickerStyle {
@@ -125,6 +248,8 @@ impl Default for DatePickerStyle {
             years: 1900..=2100,
             allowed: None,
             cascade: None,
+            today: None,
+            first_weekday: 0,
         }
     }
 }
@@ -164,6 +289,20 @@ impl DatePickerStyle {
         self.cascade = Some(step);
         self
     }
+
+    /// The day it marks as today, and shows the month of when nothing is selected, instead of
+    /// today in UTC (`Date::today`): an app's own local date, say.
+    pub fn today(mut self, date: Date) -> Self {
+        self.today = Some(date);
+        self
+    }
+
+    /// The day weeks start on, counted as [`Date::weekday`] counts: 1 for Monday. Sunday unless
+    /// this says otherwise.
+    pub fn first_weekday(mut self, day: u32) -> Self {
+        self.first_weekday = day % 7;
+        self
+    }
 }
 
 /// `node` coming in, growing as it fades in, `order` steps after it is first laid out. Not
@@ -188,6 +327,7 @@ fn cascading(node: Div, order: u32, step: Duration) -> Div {
 }
 
 fn day_cell(
+    m: Metrics,
     date: Date,
     selected: Rc<dyn Fn() -> Option<Date>>,
     on_select: Rc<dyn Fn(Date)>,
@@ -244,19 +384,19 @@ fn day_cell(
         .flex_none()
         .items_center()
         .justify_center()
-        .w(CELL)
-        .h(CELL)
+        .w(m.cell)
+        .h(m.cell)
         .child(
             ink.paint(
                 ink.listen(
-                    TextStyle::BODY_LARGE.apply(
+                    m.text.apply(
                         div()
                             .flex()
                             .items_center()
                             .justify_center()
-                            .w(DAY)
-                            .h(DAY)
-                            .rounded(DAY / 2.0)
+                            .w(m.day)
+                            .h(m.day)
+                            .rounded(m.day / 2.0)
                             .select_none()
                             .focusable()
                             .cursor(if allowed {
@@ -283,16 +423,20 @@ fn day_cell(
         )
 }
 
+/// The days of a month, in weeks that start on `first_weekday`.
+#[allow(clippy::too_many_arguments)]
 fn month_grid(
+    m: Metrics,
     month_index: i32,
     selected: Rc<dyn Fn() -> Option<Date>>,
     on_select: Rc<dyn Fn(Date)>,
     today: Date,
+    first_weekday: u32,
     allowed: Option<Rc<dyn Fn(Date) -> bool>>,
     cascade: Option<Duration>,
 ) -> Div {
     let (year, month) = from_index(month_index);
-    let first = Date::new(year, month, 1).weekday() as usize;
+    let first = ((Date::new(year, month, 1).weekday() + 7 - first_weekday) % 7) as usize;
     let days = days_in_month(year, month) as usize;
     let mut rows = Vec::new();
     for row in 0..6 {
@@ -300,11 +444,11 @@ fn month_grid(
             .map(|column| {
                 let n = row * 7 + column;
                 if n < first || n >= first + days {
-                    return div().w(CELL).h(CELL).flex_none();
+                    return div().w(m.cell).h(m.cell).flex_none();
                 }
                 let date = Date::new(year, month, (n - first + 1) as u32);
                 let ok = allowed.as_ref().is_none_or(|f| f(date));
-                let cell = day_cell(date, selected.clone(), on_select.clone(), today, ok);
+                let cell = day_cell(m, date, selected.clone(), on_select.clone(), today, ok);
                 match cascade {
                     // After the days of the week.
                     Some(step) => cascading(cell, (row + 1 + column) as u32, step),
@@ -324,12 +468,16 @@ fn month_grid(
     div()
         .flex()
         .flex_col()
-        .h(CELL * 6.0)
+        .h(m.cell * 6.0)
         .flex_none()
         .children(rows)
 }
 
-fn plain_icon_button(symbol: &'static crate::icons::Symbol, f: impl Fn() + 'static) -> Div {
+fn plain_icon_button(
+    m: Metrics,
+    symbol: &'static crate::icons::Symbol,
+    f: impl Fn() + 'static,
+) -> Div {
     let ink = Ink::new(|c| c.on_surface_variant, || false);
     let focused = ink.focused;
     ink.paint(
@@ -339,15 +487,15 @@ fn plain_icon_button(symbol: &'static crate::icons::Symbol, f: impl Fn() + 'stat
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .w(40.0)
-                .h(40.0)
-                .rounded(20.0)
+                .w(m.nav_button)
+                .h(m.nav_button)
+                .rounded(m.nav_button / 2.0)
                 .select_none()
                 .focusable()
                 .cursor(CursorIcon::Pointer)
                 .dyn_style(move |s| focus_ring(s, focused.get(), &color_scheme()))
                 .on_click(move |_| f())
-                .child(sized_icon(symbol, 24.0)),
+                .child(sized_icon(symbol, m.nav_icon)),
         ),
     )
 }
@@ -367,8 +515,11 @@ pub fn date_picker(
         years,
         allowed,
         cascade,
+        today,
+        first_weekday,
     } = style;
-    let today = Date::today();
+    let m = Metrics::now();
+    let today = today.unwrap_or_else(Date::today);
     let start = untrack(|| selected()).unwrap_or(today);
     let month = signal(index(start.year, start.month));
     // Where the strip of months is, in months from the first: small numbers stay precise.
@@ -381,7 +532,7 @@ pub fn date_picker(
     let list_height = follow(
         move || {
             if year_list.get() {
-                CELL * 7.0 - 1.0
+                m.cell * 7.0 - 1.0
             } else {
                 0.0f32
             }
@@ -392,7 +543,7 @@ pub fn date_picker(
         move || if year_list.get() { 180.0f32 } else { 0.0 },
         default_spatial(),
     );
-    let inner_width = PICKER_WIDTH - GRID_PAD * 2.0;
+    let inner_width = m.cell * 7.0;
 
     let shown = {
         let selected = selected.clone();
@@ -436,18 +587,18 @@ pub fn date_picker(
         .flex_none()
         .items_center()
         .justify_between()
-        .h(56.0)
-        .px(12.0)
+        .h(m.nav)
+        .px(m.pad)
         .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
         .child(
-            TextStyle::LABEL_LARGE.apply(
+            m.label.apply(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap(4.0)
-                    .h(40.0)
-                    .px(12.0)
+                    .h(m.nav_button)
+                    .px(m.pad)
                     .cursor(CursorIcon::Pointer)
                     .select_none()
                     .on_click(move |_| year_list.update(|v| *v = !*v))
@@ -472,10 +623,10 @@ pub fn date_picker(
                         s
                     }
                 })
-                .child(plain_icon_button(icons::CHEVRON_LEFT, move || {
+                .child(plain_icon_button(m, icons::CHEVRON_LEFT, move || {
                     month.update(|m| *m -= 1)
                 }))
-                .child(plain_icon_button(icons::CHEVRON_RIGHT, move || {
+                .child(plain_icon_button(m, icons::CHEVRON_RIGHT, move || {
                     month.update(|m| *m += 1)
                 })),
         );
@@ -484,20 +635,19 @@ pub fn date_picker(
         .flex_row()
         .flex_none()
         .justify_between()
-        .h(CELL)
-        .px(GRID_PAD)
+        .h(m.cell)
+        .px(m.pad)
         .children(
-            WEEKDAYS
-                .iter()
-                .enumerate()
-                .map(|(column, day)| {
-                    let cell = TextStyle::BODY_LARGE.apply(
+            (0..7)
+                .map(|column| {
+                    let day = WEEKDAYS[(column + first_weekday as usize) % 7];
+                    let cell = m.text.apply(
                         div()
                             .flex()
                             .items_center()
                             .justify_center()
-                            .w(CELL)
-                            .h(CELL)
+                            .w(m.cell)
+                            .h(m.cell)
                             .flex_none()
                             .dyn_style(|s| s.text_color(color_scheme().on_surface))
                             .child(text(day.to_string())),
@@ -529,20 +679,22 @@ pub fn date_picker(
     let first_cascade = Cell::new(cascade);
     let strip = for_each(
         visible,
-        |m| *m,
-        move |m| {
+        |i| *i,
+        move |month_at| {
             month_grid(
                 m,
+                month_at,
                 cell_selected.clone(),
                 cell_select.clone(),
                 today,
+                first_weekday,
                 cell_allowed.clone(),
                 first_cascade.take(),
             )
             .absolute()
             .top(0.0)
             .w(inner_width)
-            .dyn_style(move |s| s.left(((m - base) as f32 - position.get()) * inner_width))
+            .dyn_style(move |s| s.left(((month_at - base) as f32 - position.get()) * inner_width))
         },
     );
     let chosen_year = move || from_index(month.get()).0;
@@ -560,7 +712,7 @@ pub fn date_picker(
                     .flex_row()
                     .flex_none()
                     .justify_between()
-                    .px(24.0)
+                    .px(m.year_pad)
                     .children(
                         chunk
                             .iter()
@@ -573,6 +725,7 @@ pub fn date_picker(
                                     })
                                 };
                                 year_cell(
+                                    m,
                                     y,
                                     on_year,
                                     y == current_year,
@@ -605,7 +758,7 @@ pub fn date_picker(
         .overflow_y_scroll()
         .flex()
         .flex_col()
-        .gap(16.0)
+        .gap(m.year_gap)
         .dyn_style(move |s| {
             let h = list_height.get().max(0.0);
             let s = s.h(h).bg(color_scheme().surface_container_high);
@@ -620,7 +773,7 @@ pub fn date_picker(
         .flex()
         .flex_col()
         .flex_none()
-        .w(PICKER_WIDTH)
+        .w(m.width())
         .select_none()
         .dyn_style(|s| s.bg(color_scheme().surface_container_high))
         .child(header)
@@ -632,14 +785,14 @@ pub fn date_picker(
                 .flex()
                 .flex_col()
                 .flex_none()
-                .h(CELL * 7.0)
+                .h(m.cell * 7.0)
                 .overflow_hidden()
                 .child(week)
                 .child(
                     div()
                         .relative()
-                        .mx(GRID_PAD)
-                        .h(CELL * 6.0)
+                        .mx(m.pad)
+                        .h(m.cell * 6.0)
                         .overflow_hidden()
                         .child(strip),
                 )
@@ -647,7 +800,14 @@ pub fn date_picker(
         )
 }
 
-fn year_cell(year: i32, on: When, is_current: bool, node: NodeRef, f: impl Fn() + 'static) -> Div {
+fn year_cell(
+    m: Metrics,
+    year: i32,
+    on: When,
+    is_current: bool,
+    node: NodeRef,
+    f: impl Fn() + 'static,
+) -> Div {
     let (bg_on, text_on, ring_on, layer_on) = (on.clone(), on.clone(), on.clone(), on);
     let background = follow(
         move || {
@@ -684,15 +844,15 @@ fn year_cell(year: i32, on: When, is_current: bool, node: NodeRef, f: impl Fn() 
     );
     ink.paint(
         ink.listen(
-            TextStyle::BODY_LARGE.apply(
+            m.text.apply(
                 div()
                     .flex()
                     .flex_none()
                     .items_center()
                     .justify_center()
-                    .w(72.0)
-                    .h(36.0)
-                    .rounded(18.0)
+                    .w(m.year.0)
+                    .h(m.year.1)
+                    .rounded(m.year.1 / 2.0)
                     .focusable()
                     .node_ref(node)
                     .cursor(CursorIcon::Pointer)
@@ -728,7 +888,7 @@ pub fn date_picker_dialog(
         div()
             .flex()
             .flex_col()
-            .w(PICKER_WIDTH)
+            .w(Metrics::now().width())
             .overflow_hidden()
             .rounded(28.0)
             .child(date_picker(

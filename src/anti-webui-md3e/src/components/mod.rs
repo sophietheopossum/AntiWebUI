@@ -8,6 +8,7 @@ mod card;
 mod carousel;
 mod checkbox;
 mod chip;
+mod date_field;
 mod date_picker;
 mod fab;
 mod fab_menu;
@@ -57,7 +58,8 @@ pub use chip::{
     ChipStyle, assist_chip, filter_chip, input_chip, selectable_input_chip, styled_assist_chip,
     styled_filter_chip, styled_suggestion_chip, suggestion_chip,
 };
-pub use date_picker::{Date, DatePickerStyle, date_picker, date_picker_dialog};
+pub use date_field::{DateFieldStyle, date_field};
+pub use date_picker::{Date, DateFormat, DatePickerStyle, date_picker, date_picker_dialog};
 pub use fab::{FabColor, FabSize, FabStyle, extended_fab, fab, styled_extended_fab, styled_fab};
 pub use fab_menu::{FabMenuItem, fab_menu, fab_menu_item};
 pub use icon::{icon, sized_icon};

@@ -253,20 +253,20 @@ pub(super) fn rebuilt_menu(
     })
 }
 
-/// The sizes of a menu of a density.
+/// The sizes of a menu of a density. An autocomplete field's list has them too.
 #[derive(Clone, Copy)]
-struct Metrics {
-    item_height: f32,
-    item_pad: f32,
+pub(super) struct Metrics {
+    pub(super) item_height: f32,
+    pub(super) item_pad: f32,
     icon: f32,
-    label: TextStyle,
+    pub(super) label: TextStyle,
     /// The outer and inner corners of a group, and of an item.
-    group_corners: (f32, f32),
-    item_corners: (f32, f32),
+    pub(super) group_corners: (f32, f32),
+    pub(super) item_corners: (f32, f32),
 }
 
 impl Metrics {
-    fn now() -> Self {
+    pub(super) fn now() -> Self {
         if crate::density::compact() {
             Metrics {
                 item_height: 32.0,
@@ -377,7 +377,7 @@ fn light_selected(m: MenuState, choices: &Choices) {
 }
 
 /// The corners of a group by its place among the groups, or of an item by its place in the group.
-fn place_corners(i: usize, count: usize, outer: f32, inner: f32) -> Corners {
+pub(super) fn place_corners(i: usize, count: usize, outer: f32, inner: f32) -> Corners {
     if count <= 1 {
         round(outer)
     } else if i == 0 {

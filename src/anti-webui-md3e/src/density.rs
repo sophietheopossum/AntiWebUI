@@ -32,3 +32,12 @@ pub fn set_density(density: Density) {
 pub(crate) fn compact() -> bool {
     density() == Density::Compact
 }
+
+/// What `f` builds, at `density` whatever this thread's is now: for what a component builds later,
+/// such as what opens from it, to be as big as the component was built.
+pub(crate) fn building_at<T>(density: Density, f: impl FnOnce() -> T) -> T {
+    let before = DENSITY.with(|d| d.replace(density));
+    let built = f();
+    DENSITY.with(|d| d.set(before));
+    built
+}

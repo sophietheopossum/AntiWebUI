@@ -16,7 +16,7 @@ const WIDTH: f32 = 280.0;
 
 /// How high the menu of a [`typed_dropdown_field`] goes before it scrolls, unless its style says
 /// otherwise: as high as the standard pull-down list.
-const MENU_HEIGHT: f32 = 280.0;
+pub(super) const MENU_HEIGHT: f32 = 280.0;
 
 /// The sizes of a text field of a density.
 #[derive(Clone, Copy)]
@@ -96,6 +96,9 @@ pub(super) fn check_shader() -> Result<(), String> {
     anti_webui::wgpu::check_shader(&OUTLINE)
 }
 
+/// What is told the text of a field.
+type OnText = Rc<dyn Fn(&str)>;
+
 /// What a text field says and has around the text.
 #[derive(Default)]
 pub struct TextFieldStyle {
@@ -109,12 +112,18 @@ pub struct TextFieldStyle {
     rows: Option<u32>,
     read_only: bool,
     password: bool,
-    on_submit: Option<Rc<dyn Fn(&str)>>,
+    on_submit: Option<OnText>,
     error: Option<When>,
-    disabled: Option<When>,
-    input_ref: Option<NodeRef>,
+    pub(super) disabled: Option<When>,
+    pub(super) input_ref: Option<NodeRef>,
     menu_height: Option<f32>,
-    family: Option<FontFamily>,
+    pub(super) family: Option<FontFamily>,
+    on_input: Option<OnText>,
+    on_focus: Option<Rc<dyn Fn(bool)>>,
+    complaint: Option<Rc<dyn Fn() -> Option<String>>>,
+    /// Something was typed since Enter was pressed or the field was left, for a complaint that
+    /// waits for what is typed to be entered.
+    typing: Option<Signal<bool>>,
 }
 
 impl TextFieldStyle {
@@ -220,6 +229,54 @@ impl TextFieldStyle {
         self.family = Some(family.into());
         self
     }
+
+    /// Called with the text each time typing, deleting or pasting changes it, and not when the
+    /// value is set from code. Given more than once, each is called, in the order given.
+    pub fn on_input(mut self, f: impl Fn(&str) + 'static) -> Self {
+        self.on_input = Some(match self.on_input.take() {
+            Some(before) => Rc::new(move |text: &str| {
+                before(text);
+                f(text);
+            }),
+            None => Rc::new(f),
+        });
+        self
+    }
+
+    /// Called with true when what is typed in gets the focus, and with false when it loses it.
+    /// Given more than once, each is called, in the order given.
+    pub fn on_focus_change(mut self, f: impl Fn(bool) + 'static) -> Self {
+        self.on_focus = Some(match self.on_focus.take() {
+            Some(before) => Rc::new(move |on| {
+                before(on);
+                f(on);
+            }),
+            None => Rc::new(f),
+        });
+        self
+    }
+
+    /// What is wrong with what is typed, while `f` says something: the field is in the error
+    /// colors then and says it below, in the place of its supporting line, and with no supporting
+    /// line the words take no room while there are none. Given more than once, what the first
+    /// that says something says.
+    pub fn complaint(mut self, f: impl Fn() -> Option<String> + 'static) -> Self {
+        self.complaint = Some(match self.complaint.take() {
+            Some(before) => Rc::new(move || before().or_else(&f)),
+            None => Rc::new(f),
+        });
+        self
+    }
+
+    /// A complaint as [`complaint`](Self::complaint) makes, which waits for what is typed to be
+    /// entered: its words and the error colors show once Enter is pressed or the field is left,
+    /// and typing puts them away again until the next time. What the field holds before anything
+    /// is typed is complained of at once. For what is wrong only until it is typed whole, as "1,"
+    /// is on the way to "1,234.50". Among several complaints it has its place as `complaint` has.
+    pub fn complaint_once_entered(mut self, f: impl Fn() -> Option<String> + 'static) -> Self {
+        let typing = *self.typing.get_or_insert_with(|| signal(false));
+        self.complaint(move || if typing.get() { None } else { f() })
+    }
 }
 
 /// What a dropdown changes in the field it is made of.
@@ -314,6 +371,18 @@ fn build(
 ) -> Div {
     crate::ensure_ready();
     let m = Metrics::now();
+    // A complaint that waits for what is typed to be entered hears of typing and of the field
+    // being left here, and of Enter where it reaches the field, below.
+    let style = match style.typing {
+        Some(typing) => style
+            .on_input(move |_| typing.set(true))
+            .on_focus_change(move |on| {
+                if !on {
+                    typing.set(false);
+                }
+            }),
+        None => style,
+    };
     let TextFieldStyle {
         label,
         placeholder,
@@ -331,6 +400,10 @@ fn build(
         input_ref,
         menu_height: _,
         family,
+        on_input,
+        on_focus,
+        complaint,
+        typing,
     } = style;
     // The input always has a ref: a press anywhere on the field gives it the
     // focus (below), as in Compose, not only a press on the text itself.
@@ -339,7 +412,13 @@ fn build(
     let has_trailing = trailing.is_some();
     let has_label = label.is_some();
     let multiline = rows.is_some();
-    let is_error = when(error);
+    let is_error: When = match &complaint {
+        Some(wrong) => {
+            let (told, wrong) = (when(error), wrong.clone());
+            Rc::new(move || told() || wrong().is_some())
+        }
+        None => when(error),
+    };
     let is_off = when(disabled);
     let has_focus = signal(false);
     let focused = move || has_focus.get() || dropdown.open.is_some_and(|open| open.get());
@@ -441,6 +520,9 @@ fn build(
     if let Some(f) = on_submit {
         input = input.on_submit(move |s| f(s));
     }
+    if let Some(f) = on_input {
+        input = input.on_input(move |s| f(s));
+    }
     let mut input = input
         .value(value)
         .read_only(read_only)
@@ -466,7 +548,12 @@ fn build(
                 s
             }
         })
-        .on_focus_change(move |on| has_focus.set(on));
+        .on_focus_change(move |on| {
+            has_focus.set(on);
+            if let Some(f) = &on_focus {
+                f(on);
+            }
+        });
     input = input.node_ref(field_ref);
     if dropdown.pointer {
         input = input.cursor(CursorIcon::Pointer);
@@ -650,19 +737,44 @@ fn build(
                 .dyn_style(move |s| s.h(thickness.get()).bg(line_color.get())),
         )
     };
-    let below = supporting.map(|line| {
-        let side = colors.clone();
+    let line_colors = colors.clone();
+    let says = move |line: Rc<dyn Fn() -> String>| {
+        let side = line_colors.clone();
         TextStyle::BODY_SMALL
             .apply(div().px(m.pad).pt(4.0).child(text(move || line())))
             .dyn_style(move |s| s.text_color(side().supporting))
-    });
-    div()
+    };
+    // A complaint takes the place of the supporting line, and is there only while it says
+    // something when the field has none.
+    let (below, complaining) = match (supporting, complaint) {
+        (supporting, None) => (supporting.map(says), None),
+        (Some(line), Some(wrong)) => {
+            let either: Rc<dyn Fn() -> String> = Rc::new(move || wrong().unwrap_or_else(|| line()));
+            (Some(says(either)), None)
+        }
+        (None, Some(wrong)) => {
+            let shown = wrong.clone();
+            let told: Rc<dyn Fn() -> String> = Rc::new(move || wrong().unwrap_or_default());
+            let line = show(move || shown().is_some(), move || says(told.clone()));
+            (None, Some(line))
+        }
+    };
+    let whole = div()
         .flex()
         .flex_col()
         .flex_none()
         .w(WIDTH)
         .child(field)
         .children(below)
+        .children(complaining);
+    match typing {
+        Some(typing) => whole.on_key_down(move |e| {
+            if matches!(e.key, Key::Named(NamedKey::Enter)) {
+                typing.set(false);
+            }
+        }),
+        None => whole,
+    }
 }
 
 /// A text field that opens a menu to choose from: the exposed dropdown menu of Compose. A value
