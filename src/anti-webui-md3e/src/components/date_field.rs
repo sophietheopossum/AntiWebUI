@@ -6,7 +6,7 @@ use super::date_picker::{Date, DateFormat, DatePickerStyle, date_picker};
 use super::icon_button::{IconButtonStyle, styled_icon_button};
 use super::menu::Metrics;
 use super::surface::{elevation_shadows, when};
-use super::text_field::{TextFieldStyle, outlined_text_field};
+use super::text_field::{TextFieldStyle, held_for_a_shortcut, outlined_text_field};
 use crate::color::color_scheme;
 use crate::density::{building_at, density};
 use crate::icons;
@@ -69,7 +69,8 @@ impl DateFieldStyle {
 /// date from it with [`Date::parse`], which takes d/M/yyyy and yyyy-mm-dd. Once Enter is pressed or
 /// the field is left, a date typed in the form the style's format does not write is written in
 /// it, and a text that is not a date is left as it is, and the field is in the error colors and
-/// says so below until something is typed again. An empty field is no error.
+/// says so below until something is typed again. An empty field is no error. An Enter held with
+/// Ctrl, Alt or the logo key does neither: it is a shortcut of what is around the field.
 ///
 /// The calendar button at its end opens a calendar under it, on the month of the date it holds:
 /// a day picked there is written into the field in the style's format, and the field gets the
@@ -150,7 +151,7 @@ pub fn date_field(value: Signal<String>, style: DateFieldStyle) -> Div {
     outlined_text_field(value, field)
         .node_ref(anchor)
         .on_key_down(move |e| {
-            if matches!(e.key, Key::Named(NamedKey::Enter)) {
+            if matches!(e.key, Key::Named(NamedKey::Enter)) && !held_for_a_shortcut(e) {
                 entered();
             }
         })

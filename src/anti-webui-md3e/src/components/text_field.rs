@@ -273,6 +273,9 @@ impl TextFieldStyle {
     /// and typing puts them away again until the next time. What the field holds before anything
     /// is typed is complained of at once. For what is wrong only until it is typed whole, as "1,"
     /// is on the way to "1,234.50". Among several complaints it has its place as `complaint` has.
+    ///
+    /// In a field of one row an Enter held with Ctrl, Alt or the logo key enters nothing: it is a
+    /// shortcut of what is around the field, a form's Ctrl+Enter, say.
     pub fn complaint_once_entered(mut self, f: impl Fn() -> Option<String> + 'static) -> Self {
         let typing = *self.typing.get_or_insert_with(|| signal(false));
         self.complaint(move || if typing.get() { None } else { f() })
@@ -769,12 +772,22 @@ fn build(
         .children(complaining);
     match typing {
         Some(typing) => whole.on_key_down(move |e| {
-            if matches!(e.key, Key::Named(NamedKey::Enter)) {
+            if matches!(e.key, Key::Named(NamedKey::Enter))
+                && (multiline || !held_for_a_shortcut(e))
+            {
                 typing.set(false);
             }
         }),
         None => whole,
     }
+}
+
+/// Whether a key is held with Ctrl, Alt or the logo key: an Enter so held is a shortcut of what is
+/// around a field of one row, a form's, and that field does with it nothing that it does with an
+/// Enter of its own, as an autocomplete field leaves a key held with a modifier alone.
+pub(super) fn held_for_a_shortcut(e: &KeyboardEvent) -> bool {
+    let m = e.modifiers;
+    m.ctrl || m.alt || m.logo
 }
 
 /// A text field that opens a menu to choose from: the exposed dropdown menu of Compose. A value

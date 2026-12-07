@@ -814,6 +814,85 @@ fn a_date_typed_in_the_other_form_is_written_in_the_format_once_it_is_entered() 
     assert!(!complains(&mut d.w));
 }
 
+/// Enter, held with `modifiers`.
+fn enter_held(w: &mut Window, modifiers: Modifiers) {
+    for pressed in [true, false] {
+        w.ui.handle_event(WindowEvent::Key(KeyEvent {
+            key: Key::Named(NamedKey::Enter),
+            text: None,
+            modifiers,
+            pressed,
+            repeat: false,
+        }));
+    }
+    w.sync();
+}
+
+/// Ctrl, Alt and the logo key, each held alone.
+const SHORTCUTS: [Modifiers; 3] = [
+    Modifiers {
+        shift: false,
+        ctrl: true,
+        alt: false,
+        logo: false,
+    },
+    Modifiers {
+        shift: false,
+        ctrl: false,
+        alt: true,
+        logo: false,
+    },
+    Modifiers {
+        shift: false,
+        ctrl: false,
+        alt: false,
+        logo: true,
+    },
+];
+
+#[test]
+fn an_enter_held_for_a_shortcut_enters_nothing_in_a_field_of_one_row() {
+    // A complaint that waits for what is typed to be entered.
+    let value = signal(String::new());
+    let mut w = Window::new(move || {
+        div().child(outlined_text_field(
+            value,
+            TextFieldStyle::new()
+                .label("Amount")
+                .complaint_once_entered(move || {
+                    value.with(|t| t.contains(',').then(|| "No commas".to_string()))
+                }),
+        ))
+    });
+    w.click(120.0, 48.0);
+    w.type_in("1,5");
+    for held in SHORTCUTS {
+        enter_held(&mut w, held);
+        assert!(!texts().contains(&"No commas".to_string()), "{held:?}");
+    }
+    w.key(NamedKey::Enter);
+    assert!(texts().contains(&"No commas".to_string()), "a plain Enter");
+    // A date field: neither writes the date in its format nor says it is none.
+    let mut d = dated("", DatePickerStyle::new());
+    d.w.click(120.0, 48.0);
+    d.w.type_in("2026-12-07");
+    for held in SHORTCUTS {
+        enter_held(&mut d.w, held);
+        assert_eq!(d.value.get(), "2026-12-07", "{held:?}");
+    }
+    d.w.key(NamedKey::Enter);
+    assert_eq!(d.value.get(), "7/12/2026", "a plain Enter");
+    let mut d = dated("", DatePickerStyle::new());
+    d.w.click(120.0, 48.0);
+    d.w.type_in("31/2/2026");
+    for held in SHORTCUTS {
+        enter_held(&mut d.w, held);
+        assert!(!complains(&mut d.w), "{held:?}");
+    }
+    d.w.key(NamedKey::Enter);
+    assert!(complains(&mut d.w), "a plain Enter");
+}
+
 /// Opens the calendar of a date field with its button, and gives what it shows.
 fn open_calendar(d: &mut Dated, button: (f32, f32)) -> Scene {
     d.w.click(button.0, button.1);
