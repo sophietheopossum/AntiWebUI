@@ -18,7 +18,7 @@ cargo run --release -p anti-webui-md3e --example showcase [actions|selection|com
 | 移動 | `navigation_bar`、`short_navigation_bar`、`navigation_rail`、`wide_navigation_rail`、`drawer_item`、`tabs`、`styled_tabs`、`top_app_bar`、`top_app_bar_over`、`bottom_app_bar`、`flexible_bottom_app_bar`、`floating_toolbar`、`floating_toolbar_with_fab` |
 | 形 | `shape`、`styled_shape`、`MaterialShape`（[15](15-md3e.md) の「形」） |
 | 部品を作るための部品 | `Ink` |
-| 入力 | `text_field`、`outlined_text_field`、`dropdown_field`、`search_bar`、`menu`、`fab_menu`、`split_button`、`date_picker`、`date_picker_dialog`、`date_field`、`time_picker`、`time_picker_dialog` |
+| 入力 | `text_field`、`outlined_text_field`、`dropdown_field`、`autocomplete_field`、`search_bar`、`menu`、`fab_menu`、`split_button`、`date_picker`、`date_picker_dialog`、`date_field`、`time_picker`、`time_picker_dialog` |
 
 スイッチ、チェックボックス、ラジオボタン、スライダー、タブ、ツールチップ、ダイアログとシートは、標準の部品の動き（`switch_with` など）の上に MD3E の見た目を載せている（[33](33-customization.md)）。値は `Binding`（`Signal` をそのまま渡せる）で受け、変更も部品がする。そのほかの部品は、状態を値を読むクロージャで受け、変更はアプリが行う（[19](19-buttons.md) のトグルと同じ）。
 
@@ -439,6 +439,21 @@ outlined の枠線は `outline_field.wgsl` で描き、ラベルの幅 × 進み
 `typed_dropdown_field(value, options, fallback, style, outlined)` は任意の比較できる型の値を持つドロップダウン。`options` は値と表示の組を返す関数で、読んだものが変わると読み直す（開いていたメニューはすぐ閉じる）。フィールドは値と等しい最初の選択肢の表示を出し、なければ `fallback(&value)` を出す。メニューはその選択肢に印を付け、そこを照らして開き、高さ 280 を超えるとスクロールする（`TextFieldStyle::menu_max_height` で変えられる。`dropdown_field` もこれに従う）。主ボタンで押したときのほか、下キー・Enter・Space でも開く（押し続けたキーでは一度だけ）。キーで開いたときは、どう閉じてもフォーカスはフィールドに戻る。選択肢がないときと無効のときは開かない。開いている間フィールドはフォーカスのある色で描く。選んだ値は、今の値と同じでも `value` に設定する。
 
 **Compose との違い。** 文字が入る前の高さの補間（`EmphasizedAccelerate` を掛ける式）は入れていない。ラベルを枠の外に置く `Above` はない。
+
+### 補完付きのフィールド
+
+`autocomplete_field(value, suggestions, AutocompleteStyle)` は outlined のフィールドで、打った文字に合う候補を下の一覧に出す（Compose の `ExposedDropdownMenuBox` の編集できる形）。候補は呼び手が並べて渡す関数で（`suggestion(値, 表示)`、`.trailing(..)` で後ろに短い文字、`.selected(true)` でメニューの選ばれた色）、読んだものが変わると開いたままの一覧もすぐ変わる。絞り込みと順番は呼び手のもの。一覧はフィールドと同じ幅の Bubble のポップアップで、キーボードを取らない。行はメニューの行（44、Compact で 32）、色もメニューの役割。高さは `max_height`（既定 280）か `max_rows(n)` を超えるとスクロールする。
+
+| 操作 | 動き |
+|---|---|
+| 打つ | 開く。`on_input` が呼ばれる |
+| 下 / 上 | 開いて照らす行を動かし、見える所に保つ。先頭で上を押すと打った文字に戻る（`EnterTakes::First` では先頭に留まる） |
+| Enter | 矢印で行に着いていればその行を取る（`EnterTakes::Reached`、既定）。`EnterTakes::First` は照らした行、なければ先頭を取る。取らないときは閉じて `on_submit` に渡す |
+| Escape | 開いていれば閉じて止まる。閉じていれば先へ渡す |
+| ホバー | 色を付けるだけで、キーの照らす行は動かさない |
+| 押す | 行を取る。一覧とフィールドの外を押すと閉じて、その押下はほかに何もしない（`closes_on_press_outside`、[09](09-shadows-stacking-popups.md)）。フィールドを押しても閉じない |
+
+`open_on_focus()` はフォーカスを得たときと閉じているときの押下でも開く。`open_on_selected()` は、フォーカスを得てから、または前に取ってから何も打っていない間（空白だけも打っていないと数える）、`.selected(true)` の候補を照らして開く。だから Enter で選んだものが残る。`on_take(f)` は取った候補の値で呼ばれ（文字はもうフィールドにある）、`on_close(f)` は開いた一覧が何も取らずに閉じたとき（外の押下、Escape、何も取らない Enter）に呼ばれる。フォーカスを失って閉じるときは呼ばれない。
 
 ### メニュー
 

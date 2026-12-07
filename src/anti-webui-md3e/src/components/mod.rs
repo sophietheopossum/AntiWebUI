@@ -1,6 +1,7 @@
 //! The components. Each returns an ordinary builder that can be styled further.
 
 mod app_bar;
+mod autocomplete;
 mod badge;
 mod button;
 mod button_group;
@@ -39,6 +40,7 @@ pub use app_bar::{
     AppBarKind, AppBarScroll, TopAppBar, bottom_app_bar, flexible_bottom_app_bar, top_app_bar,
     top_app_bar_over,
 };
+pub use autocomplete::{AutocompleteStyle, EnterTakes, Suggestion, autocomplete_field, suggestion};
 pub use badge::{badge, badged, text_badge};
 pub use button::{
     ButtonKind, ButtonSize, ButtonStyle, button, elevated_button, outlined_button, styled_button,
