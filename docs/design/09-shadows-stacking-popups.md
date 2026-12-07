@@ -154,7 +154,7 @@ div()
 |---|---|---|---|---|
 | `PopupKind::Menu`（既定） | プルダウン、メニュー | `xdg_popup` + grab | 閉じる | 受ける |
 | `PopupKind::Tooltip` | ツールチップ | `xdg_popup` | 閉じない | 素通り |
-| `PopupKind::Bubble` | 通知、インスペクタ、補完候補 | `wl_subsurface` | 閉じない | 受ける |
+| `PopupKind::Bubble` | 通知、インスペクタ、補完候補 | `wl_subsurface` | 閉じない（`closes_on_press_outside()` で閉じる） | 受ける |
 
 種類と Wayland の役割の対応は Chromium の Ozone/Wayland と同じ（`kMenu` / `kTooltip` → `xdg_popup`、`kBubble` → `wl_subsurface`）。違いが 2 つある。
 
@@ -227,6 +227,8 @@ frame    → Scene を描いて attach → commit
 | 自アプリの別の場所を押す | ウィンドウをクリック（grab 中もイベントは自分に届くので、クライアントが閉じる。プロトコルが求めている）。この押下はウィンドウに渡さない |
 | Escape | 既定の動作 |
 | 別のメニューを開く | grab できるのは最上位のポップアップの子だけなので、祖先でないメニューを先に閉じる |
+
+メニュー以外のポップアップも `Popup::closes_on_press_outside()` を付けると、ポップアップとそのアンカーの外を押したときにメニューと同じく閉じ（`on_dismiss` が呼ばれる）、ウィンドウの中の押下ならそれ以上何もしない。grab はしないので、キーボードのフォーカスは動かず、ポインタのホバーとホイールはウィンドウに届く。アンカーの中の押下では閉じない。付けなければ前と同じ。md3e の `autocomplete_field` の候補の一覧が使う。
 
 押したままのドラッグでの選択（押す → 項目の上で離す）は今回はやらない。
 

@@ -764,3 +764,85 @@ fn a_popup_closed_from_outside_has_no_surface_to_go_on() {
     );
     assert!(closes(&ui.take_requests()).contains(&p.id));
 }
+
+#[test]
+fn a_bubble_can_close_on_a_press_outside_of_it_and_its_anchor() {
+    // A focusable box 100 by 30 with a bubble hanging from it, in a window that counts the clicks
+    // that reach it.
+    let bubble = |closes: bool| {
+        let open = signal(true);
+        let dismissed = signal(0);
+        let (on_anchor, hit, window) = (signal(0), signal(0), signal(0));
+        let focused = signal(false);
+        let anchor = node_ref();
+        let mut ui = mount(120, move || {
+            div()
+                .size_full()
+                .on_click(move |_| window.update(|c| *c += 1))
+                .child(
+                    div()
+                        .w(100.0)
+                        .h(30.0)
+                        .focusable()
+                        .node_ref(anchor)
+                        .on_focus_change(move |f| focused.set(f))
+                        .on_click(move |_| on_anchor.update(|c| *c += 1))
+                        .child(show(
+                            move || open.get(),
+                            move || {
+                                let p = popup().kind(PopupKind::Bubble).on_dismiss(move || {
+                                    dismissed.update(|c| *c += 1);
+                                    open.set(false);
+                                });
+                                let p = if closes {
+                                    p.closes_on_press_outside()
+                                } else {
+                                    p
+                                };
+                                p.child(item(hit, "x"))
+                            },
+                        )),
+                )
+        });
+        let p = opened(&mut ui, (100, 100));
+        anchor.focus();
+        ui.update();
+        assert!(focused.get());
+        (ui, p, (dismissed, on_anchor, hit, window, focused))
+    };
+
+    let (mut ui, p, (dismissed, on_anchor, hit, window, focused)) = bubble(true);
+    click(&mut ui, 110.0, 110.0);
+    assert_eq!(hit.get(), 1);
+    assert_eq!(dismissed.get(), 0, "pressing inside keeps it open");
+    let before = on_anchor.get();
+    click(&mut ui, 60.0, 18.0);
+    assert_eq!(
+        on_anchor.get(),
+        before + 1,
+        "a press on the anchor reaches it"
+    );
+    assert_eq!(dismissed.get(), 0, "and keeps it open");
+    let before = window.get();
+    click(&mut ui, 400.0, 300.0);
+    assert_eq!(dismissed.get(), 1);
+    assert_eq!(window.get(), before, "the press did nothing else");
+    assert!(focused.get(), "nor took the focus");
+    assert_eq!(closes(&ui.take_requests()), [p.id]);
+    assert!(ui.paint_frame(Instant::now()).popups.is_empty());
+    click(&mut ui, 400.0, 300.0);
+    assert_eq!(
+        window.get(),
+        before + 1,
+        "the next press is an ordinary one"
+    );
+    assert!(!focused.get());
+
+    // Without it, a bubble lets that press through and stays.
+    let (mut ui, _, (dismissed, _, _, window, focused)) = bubble(false);
+    click(&mut ui, 400.0, 300.0);
+    assert_eq!(dismissed.get(), 0);
+    assert_eq!(window.get(), 1);
+    assert!(!focused.get());
+    assert_eq!(ui.paint_frame(Instant::now()).popups.len(), 1);
+}

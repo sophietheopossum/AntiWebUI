@@ -1148,8 +1148,13 @@ impl Ui {
 
         // Pressing outside of the open menus closes them, and does nothing else if it was in the
         // window. The platform leaves this to us: during a grab our surfaces get input as usual.
+        // So does pressing outside of a popup that closes as a menu does, and of its anchor.
         let popup = with_doc(|d| target.and_then(|t| d.popup_of(t)));
-        let outside = with_doc(|d| open_menus_outside(d, popup));
+        let outside = with_doc(|d| {
+            let mut outside = open_menus_outside(d, popup);
+            outside.extend(closed_by_press(d, popup, target));
+            outside
+        });
         if !outside.is_empty() {
             self.dismiss_popups(&outside);
             if popup.is_none() {
@@ -2795,6 +2800,39 @@ fn open_menus_outside(doc: &Document, inside: Option<NodeId>) -> Vec<NodeId> {
                 .popup()
                 .is_some_and(|p| p.kind == PopupKind::Menu && p.sent.is_some() && !p.dismissed)
                 && inside.is_none_or(|i| !doc.is_ancestor(id, i))
+        })
+        .collect()
+}
+
+/// The popups other than menus on the screen or about to be that close as a menu does when the
+/// pointer is pressed outside of them (`closes_on_press_outside`), except `inside` and those it
+/// is attached to, and those that hang from `target` or from what it is in.
+fn closed_by_press(doc: &Document, inside: Option<NodeId>, target: Option<NodeId>) -> Vec<NodeId> {
+    doc.popups
+        .iter()
+        .copied()
+        .filter(|&id| {
+            let Some(p) = doc.nodes[id].popup() else {
+                return false;
+            };
+            let on_anchor = || {
+                let anchor = match p.anchor_rect {
+                    Some(_) => None,
+                    None => p
+                        .anchor
+                        .and_then(|a| a.id_untracked())
+                        .or_else(|| doc.anchor_of(id)),
+                };
+                anchor
+                    .zip(target)
+                    .is_some_and(|(a, t)| doc.is_ancestor(a, t))
+            };
+            p.closes_on_press_outside
+                && p.kind != PopupKind::Menu
+                && p.sent.is_some()
+                && !p.dismissed
+                && inside.is_none_or(|i| !doc.is_ancestor(id, i))
+                && !on_anchor()
         })
         .collect()
 }

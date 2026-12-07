@@ -114,6 +114,8 @@ pub struct PopupData {
     pub portal: bool,
     /// While it exists, Tab stays inside of it.
     pub modal: bool,
+    /// A press outside of it and of what it hangs from closes it, as one closes a menu.
+    pub closes_on_press_outside: bool,
     /// What a drag shows, which the painter puts where the pointer is. It goes by what was dragged
     /// for what is inherited.
     pub preview_of: Option<Box<ComputedStyle>>,

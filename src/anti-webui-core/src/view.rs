@@ -2099,6 +2099,15 @@ impl Popup {
         self
     }
 
+    /// Closes it when the pointer is pressed outside of it and of what it hangs from, as a menu
+    /// closes: the press does nothing else if it was in the window, and `on_dismiss` is called.
+    /// For a [`PopupKind::Bubble`], which grabs nothing, so the keyboard stays where it was, and
+    /// the pointer's hover and wheel still reach the window. A menu closes so anyway.
+    pub fn closes_on_press_outside(mut self) -> Self {
+        self.data.closes_on_press_outside = true;
+        self
+    }
+
     pub fn child(mut self, child: impl IntoView) -> Self {
         self.children.push(child.into_view());
         self
