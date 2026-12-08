@@ -572,6 +572,60 @@ fn what_is_disabled_has_the_colors_of_the_tokens() {
 }
 
 #[test]
+fn a_button_in_the_error_colors_has_them_where_it_had_the_primary_ones() {
+    let c = ColorScheme::light();
+    // The box and the label of each kind, at rest, in the error colors.
+    let drawn = |style: fn() -> ButtonStyle| {
+        on_thread(move || {
+            let mut ui = start_ui(move || {
+                div()
+                    .flex()
+                    .child(styled_button("Empty", style().error()))
+            });
+            let scene = settle(&mut ui);
+            let biggest = boxes(&scene)
+                .into_iter()
+                .max_by_key(|q| q.rect.width * q.rect.height);
+            (biggest, glyph_color(&scene))
+        })
+    };
+    let (filled, label) = drawn(ButtonStyle::filled);
+    assert_eq!(filled.expect("a box").background, c.error.snapped());
+    assert_eq!(label, c.on_error.snapped());
+    let (tonal, label) = drawn(ButtonStyle::tonal);
+    assert_eq!(tonal.expect("a box").background, c.error_container.snapped());
+    assert_eq!(label, c.on_error_container.snapped());
+    for style in [ButtonStyle::elevated, ButtonStyle::outlined, ButtonStyle::text] {
+        let (_, label) = drawn(style);
+        assert_eq!(label, c.error.snapped());
+    }
+    let (outlined, _) = drawn(ButtonStyle::outlined);
+    assert_eq!(
+        outlined.expect("a box").border_color,
+        c.outline_variant.snapped()
+    );
+    // Off, it is as any button that is off; and a plain filled one is still
+    // in the primary colors.
+    let off = on_thread(move || {
+        let mut ui = start_ui(|| {
+            div().flex().child(styled_button(
+                "Empty",
+                ButtonStyle::filled().error().disabled_when(|| true),
+            ))
+        });
+        let scene = settle(&mut ui);
+        (the_box(&scene).background, glyph_color(&scene))
+    });
+    assert_eq!(off.0, c.on_surface.with_alpha(0.1).snapped());
+    assert_eq!(off.1, c.on_surface_variant.with_alpha(0.38).snapped());
+    let plain = on_thread(move || {
+        let mut ui = start_ui(|| div().flex().child(styled_button("Save", ButtonStyle::filled())));
+        the_box(&settle(&mut ui)).background
+    });
+    assert_eq!(plain, c.primary.snapped());
+}
+
+#[test]
 fn a_disabled_toggle_that_is_checked_keeps_a_faint_fill() {
     let c = ColorScheme::light();
     let fill = |alpha: f32| c.on_surface.with_alpha(alpha).snapped();

@@ -187,6 +187,7 @@ pub struct ButtonStyle {
     trailing_icon: Option<&'static Symbol>,
     joined: Option<Joined>,
     family: Option<FontFamily>,
+    error: bool,
 }
 
 /// Where a button is in a row of connected ones.
@@ -228,6 +229,7 @@ impl ButtonStyle {
             trailing_icon: None,
             joined: None,
             family: None,
+            error: false,
         }
     }
 
@@ -293,6 +295,16 @@ impl ButtonStyle {
         self.family = Some(family.into());
         self
     }
+
+    /// In the scheme's error colors where it has its primary ones: a filled button is `error`
+    /// with `on_error` on it, a tonal one `error_container` with `on_error_container`, and an
+    /// elevated, outlined or text button has its label in `error`. For an action that cannot be
+    /// taken back, or for the way to one. Material has no such button; this is the error role
+    /// put where the primary one is. A toggle button keeps its own colors.
+    pub fn error(mut self) -> Self {
+        self.error = true;
+        self
+    }
 }
 
 /// The colors of a kind of button: background, label and border.
@@ -304,6 +316,18 @@ pub(super) fn colors(kind: ButtonKind, c: &ColorScheme) -> Colors {
         ButtonKind::Elevated => (c.surface_container_low, c.primary, none),
         ButtonKind::Outlined => (none, c.on_surface_variant, c.outline_variant),
         ButtonKind::Text => (none, c.primary, none),
+    }
+}
+
+/// The same in the error colors ([`ButtonStyle::error`]).
+fn error_colors(kind: ButtonKind, c: &ColorScheme) -> Colors {
+    let none = Color::TRANSPARENT;
+    match kind {
+        ButtonKind::Filled => (c.error, c.on_error, none),
+        ButtonKind::Tonal => (c.error_container, c.on_error_container, none),
+        ButtonKind::Elevated => (c.surface_container_low, c.error, none),
+        ButtonKind::Outlined => (none, c.error, c.outline_variant),
+        ButtonKind::Text => (none, c.error, none),
     }
 }
 
@@ -386,6 +410,7 @@ fn build(
         trailing_icon,
         joined,
         family,
+        error,
     } = style;
     let metrics = size.metrics();
     let full = metrics.height / 2.0;
@@ -404,6 +429,8 @@ fn build(
         colors: Rc::new(move |c, on| {
             if toggles {
                 toggle_colors(kind, c, on)
+            } else if error {
+                error_colors(kind, c)
             } else {
                 colors(kind, c)
             }
