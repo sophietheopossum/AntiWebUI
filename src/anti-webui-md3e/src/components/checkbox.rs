@@ -1,19 +1,67 @@
-//! Checkboxes and radio buttons. Sizes, colors and timing are those of Jetpack Compose. See
-//! `docs/design/20-md3e-components.md`.
+//! Checkboxes and radio buttons. Sizes, colors and timing are those of Jetpack Compose, or
+//! smaller round the same mark under [`Density::Compact`](crate::Density::Compact) or with
+//! `compact()` on the style. See `docs/design/20-md3e-components.md`.
 
-use super::surface::{Ink, When, focus_ring, halo, when};
+use super::surface::{Ink, RING_WIDTH, When, focus_ring, halo, when};
 use crate::color::color_scheme;
 use crate::motion::{default_effects, default_spatial, fast_effects, fast_spatial};
 use anti_webui::prelude::*;
 use std::cell::Cell;
 use std::rc::Rc;
 
-const TOUCH: f32 = 48.0;
-const HALO: f32 = 40.0;
 const BOX: f32 = 20.0;
 const CORNER: f32 = 2.0;
 const STROKE: f32 = 2.0;
 const DOT: f32 = 10.0;
+
+/// The sizes of a checkbox or a radio button of a density. The mark, its box or ring and the
+/// radio button's dot are as big in both.
+#[derive(Clone, Copy)]
+struct Metrics {
+    /// The square that takes the pointer, the mark in its middle.
+    touch: f32,
+    /// The circle of the state layer, round the middle too.
+    halo: f32,
+    /// How far out of the mark the focus ring is, where it is not where [`focus_ring`] puts it.
+    ring_gap: Option<f32>,
+}
+
+impl Metrics {
+    /// Compose's, or the compact ones when `compact` says so or the thread's density is compact:
+    /// a square as high as the compact buttons and the compact switch's and slider's, which a row
+    /// of 28 holds, the state layer as big, and the focus ring as far out as that leaves it.
+    fn of(compact: bool) -> Self {
+        if compact || crate::density::compact() {
+            let touch = 28.0;
+            Metrics {
+                touch,
+                halo: touch,
+                ring_gap: Some((touch - BOX) / 2.0 - RING_WIDTH),
+            }
+        } else {
+            Metrics {
+                touch: 48.0,
+                halo: 40.0,
+                ring_gap: None,
+            }
+        }
+    }
+
+    /// The state layer, centered on the mark.
+    fn halo(self, ink: &Ink) -> Div {
+        let inset = (self.touch - self.halo) / 2.0;
+        halo(ink, self.halo).left(inset).top(inset)
+    }
+
+    /// The focus ring round the mark while `focused`.
+    fn ring(self, s: Style, focused: bool) -> Style {
+        let s = focus_ring(s, focused, &color_scheme());
+        match self.ring_gap {
+            Some(gap) if focused => s.outline_offset(gap),
+            _ => s,
+        }
+    }
+}
 
 #[derive(ShaderParams, Clone, Copy)]
 struct Check {
@@ -41,11 +89,19 @@ pub use anti_webui::widgets::CheckState;
 pub struct CheckboxStyle {
     error: Option<When>,
     disabled: Option<When>,
+    compact: bool,
 }
 
 impl CheckboxStyle {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// In the compact sizes whatever the density (a 28 square round the 20 box): for a dense
+    /// list in an app at the standard density.
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
+        self
     }
 
     /// In the error colors while `f` returns true.
@@ -84,6 +140,7 @@ pub fn styled_tri_state_checkbox(
 }
 
 fn checkbox_look(box_state: CheckboxState, style: CheckboxStyle) -> Div {
+    let m = Metrics::of(style.compact);
     let state = Rc::new(move || box_state.state());
     let error = when(style.error);
     let disabled = when(style.disabled);
@@ -191,8 +248,8 @@ fn checkbox_look(box_state: CheckboxState, style: CheckboxStyle) -> Div {
             .flex_none()
             .items_center()
             .justify_center()
-            .w(TOUCH)
-            .h(TOUCH)
+            .w(m.touch)
+            .h(m.touch)
             .select_none()
             .dyn_style(move |s| {
                 s.cursor(if root_off() {
@@ -203,7 +260,7 @@ fn checkbox_look(box_state: CheckboxState, style: CheckboxStyle) -> Div {
             }),
     )
     .disabled(move || disabled())
-    .child(halo(&ink, HALO).left(4.0).top(4.0))
+    .child(m.halo(&ink))
     .child(
         div()
             .w(BOX)
@@ -211,10 +268,9 @@ fn checkbox_look(box_state: CheckboxState, style: CheckboxStyle) -> Div {
             .rounded(CORNER)
             .border(STROKE)
             .dyn_style(move |s| {
-                focus_ring(
+                m.ring(
                     s.bg(background.get()).border_color(border.get()),
                     focused.get(),
-                    &color_scheme(),
                 )
             })
             .overlay(move || {
@@ -235,11 +291,19 @@ fn checkbox_look(box_state: CheckboxState, style: CheckboxStyle) -> Div {
 #[derive(Clone, Default)]
 pub struct RadioStyle {
     disabled: Option<When>,
+    compact: bool,
 }
 
 impl RadioStyle {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// In the compact sizes whatever the density (a 28 square round the 20 ring): for a dense
+    /// list in an app at the standard density.
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
+        self
     }
 
     /// Doesn't react and looks that way while `f` returns true.
@@ -267,6 +331,7 @@ pub fn styled_radio_button<T: Clone + PartialEq + 'static>(
 }
 
 fn radio_look(radio: RadioState, style: RadioStyle) -> Div {
+    let m = Metrics::of(style.compact);
     let selected: When = Rc::new(move || radio.selected());
     let disabled = when(style.disabled);
     let dot_selected = selected.clone();
@@ -309,8 +374,8 @@ fn radio_look(radio: RadioState, style: RadioStyle) -> Div {
             .flex_none()
             .items_center()
             .justify_center()
-            .w(TOUCH)
-            .h(TOUCH)
+            .w(m.touch)
+            .h(m.touch)
             .select_none()
             .dyn_style(move |s| {
                 s.cursor(if root_off() {
@@ -321,7 +386,7 @@ fn radio_look(radio: RadioState, style: RadioStyle) -> Div {
             }),
     )
     .disabled(move || disabled())
-    .child(halo(&ink, HALO).left(4.0).top(4.0))
+    .child(m.halo(&ink))
     .child(
         div()
             .relative()
@@ -329,9 +394,7 @@ fn radio_look(radio: RadioState, style: RadioStyle) -> Div {
             .h(BOX)
             .rounded(BOX / 2.0)
             .border(STROKE)
-            .dyn_style(move |s| {
-                focus_ring(s.border_color(color.get()), focused.get(), &color_scheme())
-            })
+            .dyn_style(move |s| m.ring(s.border_color(color.get()), focused.get()))
             .child(
                 div()
                     .absolute()

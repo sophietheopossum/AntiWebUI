@@ -5,9 +5,10 @@ mod common;
 
 use anti_webui::prelude::*;
 use anti_webui_md3e::components::{
-    ButtonStyle, DrawerItemStyle, TextFieldStyle, connected_button_group, dropdown_field,
-    icon_button, outlined_button, outlined_text_field, slider, styled_drawer_item, switch, tab,
-    tabs, typed_dropdown_field,
+    ButtonStyle, CheckState, CheckboxStyle, DrawerItemStyle, RadioStyle, TextFieldStyle, checkbox,
+    connected_button_group, dropdown_field, icon_button, outlined_button, outlined_text_field,
+    radio_button, slider, styled_checkbox, styled_drawer_item, styled_radio_button,
+    styled_tri_state_checkbox, switch, tab, tabs, tri_state_checkbox, typed_dropdown_field,
 };
 use anti_webui_md3e::{Density, density, icons, set_density};
 use common::*;
@@ -135,6 +136,74 @@ fn compact_drawer_items_are_smaller_and_need_no_icon() {
     let (with_icon, without) = (items[0].rect.x as f32, items[1].rect.x as f32);
     assert!((start(5) - with_icon - 40.0).abs() < 0.5, "12, the icon, 8");
     assert!((start(4) - without - 12.0).abs() < 0.5, "12 in");
+}
+
+/// The parts of a compact checkbox or radio button (`choice_parts`): a 28 square, as high as a
+/// compact button, round the same 20 mark, with a state layer as big, centered on the mark, and
+/// the focus ring ending where the square does.
+const COMPACT_CHOICE: [(i32, i32, i32, i32); 4] = [
+    (0, 0, 28, 28),
+    (4, 4, 20, 20),
+    (0, 0, 28, 28),
+    (0, 0, 28, 28),
+];
+
+#[test]
+fn compact_checkboxes_and_radio_buttons_are_a_28_square_round_the_same_mark() {
+    set_density(Density::Compact);
+    let middle = |(x, y, w, h): (i32, i32, i32, i32)| (2 * x + w, 2 * y + h);
+    for parts in [
+        choice_parts(|| checkbox(signal(false))),
+        choice_parts(|| tri_state_checkbox(signal(CheckState::Off))),
+        choice_parts(|| radio_button(signal(0), 1)),
+    ] {
+        assert_eq!(parts, COMPACT_CHOICE);
+        assert_eq!(middle(parts[2]), middle(parts[1]), "the layer on the mark");
+    }
+}
+
+/// Two compact checkboxes one under the other: each takes the pointer in its 28 square, and
+/// nothing beside it does.
+#[test]
+fn a_compact_checkbox_takes_the_pointer_in_its_square() {
+    set_density(Density::Compact);
+    let (first, second) = (signal(false), signal(false));
+    let mut ui = start_ui(move || {
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .child(checkbox(first))
+            .child(checkbox(second))
+    });
+    click(&mut ui, 14.0, 27.0);
+    assert_eq!((first.get(), second.get()), (true, false));
+    click(&mut ui, 14.0, 29.0);
+    assert_eq!((first.get(), second.get()), (true, true));
+    click(&mut ui, 29.0, 14.0);
+    assert_eq!((first.get(), second.get()), (true, true), "beside it");
+}
+
+/// `compact()` on the style makes one compact in an app at the standard density, and leaves the
+/// density as it is.
+#[test]
+fn a_checkbox_or_radio_button_can_be_compact_at_the_standard_density() {
+    assert_eq!(density(), Density::Standard);
+    let compact = || CheckboxStyle::new().compact();
+    assert_eq!(
+        choice_parts(move || styled_checkbox(signal(false), compact())),
+        COMPACT_CHOICE
+    );
+    assert_eq!(
+        choice_parts(move || styled_tri_state_checkbox(signal(CheckState::Off), compact())),
+        COMPACT_CHOICE
+    );
+    assert_eq!(
+        choice_parts(|| styled_radio_button(signal(0), 1, RadioStyle::new().compact())),
+        COMPACT_CHOICE
+    );
+    assert_eq!(density(), Density::Standard);
+    assert_eq!(choice_parts(|| checkbox(signal(false)))[0], (0, 0, 48, 48));
 }
 
 /// How high a typed dropdown is under the density this thread has.

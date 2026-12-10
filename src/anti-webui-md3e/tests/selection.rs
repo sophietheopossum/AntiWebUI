@@ -153,6 +153,25 @@ fn a_radio_button_has_a_dot_while_selected() {
     assert_eq!((dot.rect.x, dot.rect.y), (19, 19));
 }
 
+/// Compose's sizes: a 48 square that takes the pointer, the 20 mark in its middle, a 40 state
+/// layer round that, and the focus ring 2 out of the mark. A tri-state checkbox and a radio button
+/// are as big.
+#[test]
+fn a_checkbox_and_a_radio_button_have_the_sizes_of_compose() {
+    let compose = [
+        (0, 0, 48, 48),
+        (14, 14, 20, 20),
+        (4, 4, 40, 40),
+        (9, 9, 30, 30),
+    ];
+    assert_eq!(choice_parts(|| checkbox(signal(false))), compose);
+    assert_eq!(
+        choice_parts(|| tri_state_checkbox(signal(CheckState::Off))),
+        compose
+    );
+    assert_eq!(choice_parts(|| radio_button(signal(0), 1)), compose);
+}
+
 #[test]
 fn a_disabled_radio_button_is_faded() {
     let mut ui = start_ui(|| {

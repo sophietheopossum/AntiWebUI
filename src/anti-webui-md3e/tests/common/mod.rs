@@ -4,7 +4,7 @@
 
 use anti_webui::core::Ui;
 use anti_webui::core::event::{Key, KeyEvent, Modifiers, NamedKey, PointerButton, WindowEvent};
-use anti_webui::core::geometry::{PointF, Scale, SizeI};
+use anti_webui::core::geometry::{PointF, RectI, Scale, SizeI};
 use anti_webui::core::platform::{PlatformRequest, PopupParams};
 use anti_webui::core::scene::{GlyphRun, Primitive, Quad, Scene, ShaderDraw};
 use anti_webui::prelude::*;
@@ -233,6 +233,46 @@ pub fn popups_shown(ui: &mut Ui) -> Vec<PopupParams> {
             _ => None,
         })
         .collect()
+}
+
+/// Where the parts of a checkbox or a radio button that `view` builds, off, are, each as (x, y,
+/// width, height) from the corner of the square that takes the pointer: that square, the mark's
+/// box or ring, the state layer with the pointer in the middle, and the focus ring.
+pub fn choice_parts(view: impl FnOnce() -> Div + 'static) -> [(i32, i32, i32, i32); 4] {
+    const AT: i32 = 20;
+    let size = signal((0.0f32, 0.0f32));
+    let mut ui = start_ui(move || {
+        div()
+            .flex()
+            .items_start()
+            .p(AT as f32)
+            .child(view().on_resized(move |w, h| size.set((w, h))))
+    });
+    let from_corner = |r: RectI| (r.x - AT, r.y - AT, r.width, r.height);
+    let scene = settle(&mut ui);
+    let mark = boxes(&scene)
+        .into_iter()
+        .find(|q| q.rect.width == 20 && q.border_widths[0] > 0)
+        .expect("the mark")
+        .rect;
+    let (w, h) = size.get();
+    pointer_at(&mut ui, AT as f32 + w / 2.0, AT as f32 + h / 2.0);
+    let layers = shaders(&settle(&mut ui));
+    assert_eq!(layers.len(), 1, "the state layer alone");
+    let layer = layers[0].rect;
+    pointer_at(&mut ui, 900.0, 700.0);
+    key(&mut ui, NamedKey::Tab);
+    let ring = all_boxes(&settle(&mut ui))
+        .into_iter()
+        .find(|q| q.border_color == C.focus_indicator.snapped() && q.border_widths[0] > 0)
+        .expect("the focus ring")
+        .rect;
+    [
+        (0, 0, w as i32, h as i32),
+        from_corner(mark),
+        from_corner(layer),
+        from_corner(ring),
+    ]
 }
 
 /// A screen is at rest: nothing asks for frames.

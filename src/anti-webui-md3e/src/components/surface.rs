@@ -433,7 +433,7 @@ pub(super) fn halo(ink: &Ink, diameter: f32) -> Div {
 }
 
 /// How wide [`focus_ring`] draws the ring.
-const RING_WIDTH: f32 = 3.0;
+pub(super) const RING_WIDTH: f32 = 3.0;
 
 /// What is around a component that isn't disabled and has the focus from the keyboard: to be used
 /// from its style.
