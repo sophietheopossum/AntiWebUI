@@ -59,6 +59,8 @@ shell-notifications = ["wayland-shell", "anti-webui-internal/shell-notifications
 shell-tray = ["wayland-shell", "anti-webui-internal/shell-tray"]
 ## Suspend, power off, lock and brightness in `anti_webui::shell`, through logind.
 shell-session = ["wayland-shell", "anti-webui-internal/shell-session"]
+## The desktop's own file chooser in `anti_webui::shell::file_chooser`, through its portal.
+shell-file-chooser = ["wayland-shell", "anti-webui-internal/shell-file-chooser"]
 ## Audio devices and the sound of each program in `anti_webui::shell`, through PipeWire.
 shell-audio = ["wayland-shell", "anti-webui-internal/shell-audio"]
 ## Installed applications in `anti_webui::shell`: searching, icons, launching.
@@ -80,6 +82,7 @@ shell-all = [
     "shell-notifications",
     "shell-tray",
     "shell-session",
+    "shell-file-chooser",
     "shell-audio",
     "shell-apps",
     "shell-process",

@@ -33,6 +33,8 @@ mod clipboard;
 mod conn;
 #[cfg(feature = "dbus")]
 mod dbus;
+#[cfg(feature = "file-chooser")]
+pub mod file_chooser;
 #[cfg(feature = "hyprland")]
 pub mod hyprland;
 mod idle;

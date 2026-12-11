@@ -50,6 +50,8 @@ notifications = ["dbus"]
 tray = ["dbus", "dep:anti-webui-widgets"]
 ## Suspending, powering off, locking and the screen's brightness through logind.
 session = ["dbus"]
+## Choosing a file to open or to save to in the desktop's own chooser, through its portal.
+file-chooser = ["dbus"]
 ## Audio devices and the sound of each program, through PipeWire (loaded when first used).
 audio = ["dep:libloading"]
 ## The applications installed (XDG .desktop files), their icons, searching and launching them.

@@ -233,6 +233,7 @@ done.complete(value);
 | `apps` | `apps()` | XDG の .desktop、アイコンテーマ、`xdg_activation_v1` | アプリの一覧、検索、アイコン、起動 |
 | `system` | `system()` | `/proc`、`/sys` | CPU、メモリ、温度、ディスク、ネットワークの速さ |
 | `process` | `Process` | 子プロセス | コマンドを動かし、出力を行ごとにシグナルへ |
+| `file-chooser` | `file_chooser::open` / `file_chooser::save` | xdg-desktop-portal の `org.freedesktop.portal.FileChooser` | デスクトップのファイル選択のダイアログ（開く、保存する） |
 | （常に） | `lock_session` / `spawn_lock_session` | `ext_session_lock_v1` | 画面ロック |
 | （常に） | `local_time(Every)` | タイマー | 分や秒の境目にそろえて進む時計（core の `clock()` は別物で、毎フレーム進む秒数） |
 
@@ -458,6 +459,61 @@ dev.set_volume(0.5) -> Task<..>; dev.set_muted(true); audio.set_default(&dev)
   - `.on_exit(|status| ..)` と `.kill()` を持つ。
 - **システム：** `system().cpu()` などで読む。読む間隔は指定でき、既定は 1 秒。誰も読まなければ測らない。
 
+### ファイルの選択（ポータル）
+
+```rust
+use anti_webui::shell::file_chooser::{self, Chosen, Filter, Open, Save};
+
+file_chooser::save(
+    Save::new("バックアップの保存先")
+        .filter(Filter::new("SQLite").glob("*.db"))
+        .name("book-2026-12-11.db")
+        .folder(documents),
+)
+.then(move |r| match r {
+    Ok(Chosen::File(path)) => write_to(path),   // 書くのは呼んだ側
+    Ok(Chosen::Cancelled) => {}
+    Err(e) => status.set(e.to_string()),
+});
+
+// 開く側
+file_chooser::open(Open::new("明細を選ぶ").filter(Filter::new("CSV").glob("*.csv")).accept_label("取り込む"));
+```
+
+- **相手：**
+  - セッションバスの `org.freedesktop.portal.Desktop` にある `org.freedesktop.portal.FileChooser` の `OpenFile` と `SaveFile`。
+  - どのダイアログ（GTK、KDE など）が出るかは、xdg-desktop-portal の設定が決める。ダイアログは、それ自身のウィンドウとして開く。
+  - レイヤーやシェルは要らない。ふつうのウィンドウのアプリからも使える。
+- **やり取り：**
+  - 呼ぶたびに `handle_token`（`anti_webui_<連番>`）を付ける。
+  - 返事の `Request` オブジェクトのパスは、呼ぶ前にわかる（xdg-desktop-portal 0.9 から）。自分の一意名から先頭の `:` を外し、`.` を `_` にしたものと、このトークンでできている。
+  - そのパスの `org.freedesktop.portal.Request.Response` を、呼ぶ前に購読する。メソッドの返事より先に `Response` が届いても、取りこぼさない。
+  - 返ってきたパスが違えば（古いポータル）、そちらを購読し直す。
+  - `Response` を待つあいだ、返事を送ってきたポータルの一意名がバスから消えないかも見る。消えたらエラーで終わる。呼んだ側が答えを待ちつづけないため。
+  - メソッドの返事を送る前にポータルが消えたときは、バスが代わりに `org.freedesktop.DBus.Error.NoReply` で答える。これも、返事の後に消えたときと同じエラーにする。
+  - 答えにするのは、メソッドの返事を送ってきたポータルの一意名から来た `Response` だけである。セッションバスのほかのプログラムも同じパスに `Response` を送れるが、それは答えにしない。
+- **送るもの（`options`）：** 指定したものだけを送り、残りはダイアログの既定に任せる。
+  - いつも：`handle_token`（`s`）と `modal`（`b`、true）。
+  - 指定したとき：`filters`（`a(sa(us))`、0 がグロブ、1 が MIME 型）、`current_folder`（`ay`、パスのバイト列の末尾に NUL）。
+  - 開くとき：`accept_label`（`s`）。保存するとき：`current_name`（`s`）。
+  - `parent_window` は空文字列にする。ツールキットはウィンドウのハンドルを `xdg_foreign` で書き出していないので、親を渡せない。`modal` は、親があるときにしか効かない。
+- **返すもの：** `Task<Result<Chosen, ServiceError>>`。
+  - 0：`uris` の最初の `file://` URI を、手でパーセントデコードしたローカルのパス（`Chosen::File`）。
+    - 読み方は GLib の `g_filename_from_uri` と同じで、新しいクレートは使わない。
+    - ホストは空か `localhost` だけを認める。
+    - `%2F`、`%00`、壊れたエスケープ、クエリやフラグメントのある URI は、エラーにする。
+  - 1：`Chosen::Cancelled`。
+  - 2 とそれ以外の値：`ServiceError::Failed`。
+  - ポータルがいないとき：`ServiceError::Unavailable`。
+  - ポータルにファイル選択がないとき（`UnknownMethod`、`NotSupported`、`UnknownInterface`、`UnknownObject`）：`Unsupported`。
+- **ファイルには触らない：**
+  - パスを返すだけで、読み書きは呼んだ側がする。
+  - 保存の側で、すでにあるファイルを選んだときの「置き換えますか」は、ダイアログが自分で聞く。
+- **スレッド：** ほかの D-Bus の機能と同じく、隠れたスレッド「anti-webui dbus」で回す。feature `file-chooser` は内部の `dbus` を入れる。facade では `shell-file-chooser`。
+- **ふつうのウィンドウの起動は変わらない：**
+  - `shell-file-chooser`（と、それが入れる `wayland-shell`）は、シェルのクレートを依存に足して `anti_webui::shell` として出すだけである。ウィンドウを開く道筋には何も足さない。
+  - D-Bus のスレッドとセッションバスへの接続は、`open` か `save` を最初に呼んだときにできる。呼ばなければ、どちらもできない。
+
 ### 画面ロック（L4）
 
 ```rust
@@ -553,6 +609,7 @@ src/anti-webui-wayland-shell/
   src/toplevels.rs  src/idle.rs  src/clipboard.rs
   src/ipc/{hyprland,niri,sway}.rs
   src/dbus/{mod,network,bluetooth,battery,power,media,notifications,tray,session}.rs
+  src/file_chooser.rs  ポータルのファイル選択（file_chooser/tests.rs に偽のポータル）
   src/audio.rs         PipeWire（dlopen）
   src/apps.rs  src/process.rs  src/system.rs  src/clock.rs
   src/lock.rs
@@ -642,6 +699,9 @@ src/anti-webui-wayland-shell/
   - 通知の本文のマークアップ。
   - 以上はデータで単体テストする。
   - D-Bus の機能は、テスト用に立てた `dbus-daemon --session` に偽のサービスを置いて確かめる。
+  - ファイルの選択は、テストが自分の一時ディレクトリで立てる `dbus-daemon` に、偽のポータルを置いて確かめる。
+    - この `dbus-daemon` の設定には、サービスのディレクトリ（`<servicedir>`、`<standard_session_servicedirs/>`、`<includedir>`）を 1 つも書かない。何も起動されないため。
+    - テストはその番地につなぎ、セッションバスには一度もつながない。本物のポータルを呼ぶと、デスクトップにダイアログが開いてしまうため。
 - **ShojiWM で手で確かめる：**
   - 例 `bar` を 2 枚のディスプレイで動かす。
     - バーの高さぶん、他の窓が避けること。
@@ -653,6 +713,18 @@ src/anti-webui-wayland-shell/
   - 例 `launcher` で文字入力が取れること。
 
 ## 実装の状態（2026-11-07）
+
+- **ファイルの選択（2026-12-11）：**
+  - `file_chooser::open` と `file_chooser::save`（feature `file-chooser`）。上の「ファイルの選択（ポータル）」のとおり。
+  - 偽のポータルで確かめたこと（`src/file_chooser/tests.rs`）：
+    - 開く側と保存する側のそれぞれで、パス、キャンセル、エラー（2、ローカルでない URI）が返ること。
+    - `options` が、指定したとおりに送られること。
+    - メソッドの返事より先に届いた `Response` を取りこぼさないこと。
+    - ポータルがいないときと、答える前にいなくなったときに、エラーで終わること。いなくなったのがメソッドの返事の後でも前でも、同じエラーになること。
+    - ポータルのパスに何もないとき、`FileChooser` がないとき、`FileChooser` にメソッドがないときに、`Unsupported` になること。
+    - ほかの接続から先に届いた `Response` を答えにしないこと。
+    - 空白と ASCII でない文字を含む URI の読み方。
+  - まだのもの：返ってきたパスが違う古いポータルへの購読のし直しは、テストで確かめていない。
 
 - **L4 もできた。これで設計の段階はすべて揃った。**
   - `audio()`（feature `audio`）：
